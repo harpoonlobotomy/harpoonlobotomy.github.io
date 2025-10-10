@@ -12,8 +12,8 @@ import copy
 from collections import defaultdict
 
 ## ----- CONFIG ---- ##
-output_path = r"F:\Python_Scripts\9_8_25\blueprint_test_output_2.json"
-input_file = r"F:\Python_Scripts\Template_Generator\selected_nodes_output_test2.json"
+output_path = r"F:\Python_Scripts\9_8_25\blueprint_test_output_001.json"
+input_file = r"C:\Users\Gabriel\Downloads\blender-4.4.3-windows-x64\blender-4.4.3-windows-x64\test_ng_recursive_2.json"
 
 native_file = r"F:\Python_Scripts\LSMG_scripts\FINAL_LSMG_to_JSON_for_CLI_changing_things_8_8_25\blender_native_node_ref_2.json"
 #--------#
@@ -28,7 +28,6 @@ alt_names = [
 def node_list(input_data):
 
 #Exists to take the informal list of nodes and assign them to socket names.
-
     for nodegroup in input_data:
         nodegroup_data = input_data[nodegroup]
         links = nodegroup_data.get("Links")
@@ -208,26 +207,16 @@ def rename_sockets(nodes, missingnodes, socket_map):
             direction = "outputs"
             replace_socknames(missingnodes, socket_map, node, nodes, direction, output_keys, renamed_socks)
 
-    #print(renamed_socks)
-    #print(socket_map)
     return renamed_socks
-
-#nodes: {'add.col.1': {'AddNode_color': {'autohide': True, 'inputs': [{'identifier': 'Value', 'index': 0, 'is_linked': True, 'name': 'Value', 'type': 'VALUE'}, {'identifier': 'Value_001', 'index': 1, 'is_linked': True, 'name': 'Value', 'type': 'VALUE'}], 'operation': 'ADD', 'outputs': [{'identifier': 'Value', 'index': 0, 'is_linked': True, 'name': 'Value', 'type': 'VALUE'}], 'type': 'ShaderNodeMath'}
-#socket_map: {'add.col.1': {'inputs': ['inputsock.2', 'inputsock.3'], 'outputs': ['result']}, 'mult.vec.1': {'inputs': ['inputsock.1'], 'outputs': []}, 'add.vec.2': {'inputs': [], 'outputs': ['outputsock.2']}, 'add.3': {'inputs': [], 'outputs': ['outputsock.3']}}
 
 def compile_nodes_and_links(nodes, socket_map, input_data, renamed_socks, blender_nodename_dict):
 
-    #Like the function says. Compile each 'nodegroup' to send to output func.
     for nodegroup in input_data:
-        #print(nodegroup)
         nodegroup_data = input_data[nodegroup]
         ng_details = nodegroup_data.get("NG_Details")  #<-- has sockets
-        #pprint(ng_details)
         internal_nodes = nodegroup_data.get("nodes")  #<-- has internal nodes
-        #pprint(internal_nodes)
         links = nodegroup_data.get("Links") #<-- has links.
         ng_details["name"] = nodegroup
-        #print(ng_details)
 
     ng_interface = set()
 
@@ -360,7 +349,6 @@ def compile_nodes_and_links(nodes, socket_map, input_data, renamed_socks, blende
         blueprints = {
             nodegroup: ng_details,
         }
-
     return blueprints
 
 def output_blueprint(blueprints, output_path):

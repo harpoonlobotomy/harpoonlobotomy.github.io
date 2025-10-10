@@ -1,4 +1,7 @@
-#includes 'dirty'/noisy Nodeblocks at the end for location data
+# written for Blender 4.3
+# harpoonLobotomy, 10/10/25
+
+#Could do with a cleanup now the later stages are so much more refined. Will come back to this. Does exactly what it needs to as-is.
 
 import re
 import sys
@@ -19,12 +22,10 @@ PARENT_BLOCK_PATTERNS = [
     {
         "tag": "m_Inputs",
         "include": ["NodeConnector", "Node"],
-#        "preserve_starts": #["Location", "m_Inputs", "m_Outputs"]
     },
     {
         "tag": "m_Outputs",
         "include": ["NodeConnector"],
-#        "preserve_starts": #["Location", "m_Inputs", "m_Outputs"]
     },
     {
         "tag": "m_Connections",
@@ -45,11 +46,8 @@ def tag_line(tag_name, attrs=None, self_close=False, open_only=False):
     attr_pattern = ""
     if attrs:
         attr_pattern = "".join([fr'\s+{re.escape(k)}="[^"]+"' for k in attrs])
-    # Optional i:type attribute with namespace prefix
     optional_itype = r'(?:\s+i:type="[a-zA-Z0-9_]+:[^"]+")?'
 
-    # Compose full pattern with optional i:type after required attrs
- #   if self_close:
     if self_close:
         pattern = fr'^<{tag_name}{attr_pattern}{optional_itype}\s*/>$'
     elif open_only:
@@ -73,8 +71,6 @@ BLOCK_PATTERNS = [
 
     },
 ]
-# --- Existing functions like isolate_lines_with_following, extract_all_blocks here ---
-
 
 # === BLOCK MATCHING FUNCTION ===
 def try_match_block(lines, start_index, block_pattern):
@@ -143,8 +139,6 @@ def build_block_index(lines):
     stack = []
     blocks = []
 
-
-
     for i, line in enumerate(lines):
         stripped = line.strip()
         if not stripped:
@@ -212,7 +206,6 @@ def exclude_nested_blocks(lines, parent_start, parent_end, blocks, blacklist_tag
                     block["start"] == block["end"] and parent_start < block["start"] <= parent_end
                 ):
 
-
                 if block["tag"] in preserve_starts:
                     exclude_ranges.append((block["start"] + 1, block["end"]))  # skip just body
                 else:
@@ -248,9 +241,6 @@ def extract_parent_blocks_excluding_nested_sets(filepath, patterns):
 
     blocks = build_block_index(lines)
     output = []
-
-
-
 
     for pattern in patterns:
         parent_tag = pattern["tag"]
@@ -322,9 +312,6 @@ def run(input_path, output_path):
 
         output_blocks.extend(parent_blocks)
 
-
-
-
     if output_blocks:
         if ENABLE_TRIM_ENDTAGS:
             output_blocks = trim_all_endtags_from_output_blocks(output_blocks)
@@ -335,7 +322,6 @@ def run(input_path, output_path):
             output_text += block + "\n\n"
 
         if output_path:
-
             # Strip leading whitespace per line
             output_text = "\n".join(line.lstrip() for line in output_text.splitlines())
             with open(output_path, "w", encoding="utf-8") as out:

@@ -1,6 +1,8 @@
 {
+  "dead_ends": null,
   "signvec_absvec": {
     "principle_node_type": "AddNode",
+    "pattern_type": "complete",
     "Links": [
       [
         "CombineNode[1]",
@@ -88,8 +90,9 @@
       ]
     ]
   },
-  "blood_dirt_bruises_sweat_4ch_body": {
+  "blood_dirt_bruises_sweat_4ch": {
     "principle_node_type": "PowerNode",
+    "pattern_type": "complete",
     "NG_Details": {
       "name": "blood_dirt_bruises_sweat_4ch",
       "color": "purple",
@@ -117,6 +120,7 @@
   },
   "VT_Layers_4ch": {
     "principle_node_type": "CombineNode",
+    "pattern_type": "complete",
     "Links": [
 		["LengthNode[1]", "Result", "CombineNode[1]", "Value2"],
 		["LengthNode[2]", "Result", "CombineNode[1]", "Value3"],
@@ -149,5 +153,136 @@
 		["LengthNode[3]", "Result", "CombineNode[1]", "Value1"],
 		["LengthNode[4]", "Result", "CombineNode[1]", "Value4"]
 	]
+  },
+  "combine_compmask_xy_compmask_wz": {
+    "principle_node_type": "ComponentMaskNode_WZ",
+    "pattern_type": "complete",
+    "Links": [
+      ["CombineNode[1]", "Result", "ComponentMaskNode_XY", "Value"],
+      ["CombineNode[1]", "Result", "ComponentMaskNode_WZ", "Value"]
+    ]
+  },
+  "skin_amendment_pattern": {
+    "principle_node_type": "ComponentMaskNode_XY",
+    "pattern_type": "surgical",
+    "Links": [
+      ["Texture2DNode", "RGB", "ComponentMaskNode_XY", "Value"],
+      ["ComponentMaskNode_XY", "Result", "MultiplyNode[1]", "X"],
+      ["ConstantFloatNode[1]", "Output", "MultiplyNode[1]", "Y"],
+      ["MultiplyNode[1]", "Result", "AddNode", "X"],
+      ["ConstantFloatNode[2]", "Output", "AddNode", "Y"],
+      ["AddNode", "Result", "MultiplyNode[2]", "X"],
+      ["ConstantVector3Node[1]", "Output", "MultiplyNode[2]", "Y"],
+      ["ConstantFloatNode[3]", "Output", "PassthroughNode", "Value"],
+      ["PassthroughNode", "Result", "MultiplyNode[3]", "X"],
+      ["MultiplyNode[2]", "Result", "MultiplyNode[3]", "Y"], 
+      ["MultiplyNode[3]", "Result", "MultiplyNode[4]", "X"]
+    ],
+    "trigger_lines": {
+      "1":
+      ["AddNode", "Result", "MultiplyNode[2]", "X"],
+      "2":
+      ["Texture2DNode", "RGB", "ComponentMaskNode_XY", "Value"]
+    },
+    "updated_state": {
+      "1": [
+      ["AddNode", "Result", "RemapNode_vector", "Vector"],
+      ["RemapNode_vector","Vector", "MultiplyNode[2]", "X"]
+      ],
+      "1_type": "add_single_node",
+      "1_default_values": {
+        "RemapNode_vector": {
+          "To_Max_FLOAT3": ["3", "3", "3"]
+        }
+      },
+      "2": 
+      [["Texture2DNode", "A", "ComponentMaskNode_XY", "Value_A"]],
+      "2_type": "add_link"
+    }
+  },
+  "wrinkle_texture_amendment": {
+    "principle_node_type": "ComponentMaskNode_XY",
+    "pattern_type": "surgical",
+    "Links": [
+    ["Texture2DNode[1]", "R", "CombineNode[1]", "Value1"],
+    ["Texture2DNode[1]", "G", "CombineNode[1]", "Value2"],
+    ["Texture2DNode[2]", "B", "CombineNode[1]", "Value3"],
+    ["Texture2DNode[2]", "A", "CombineNode[1]", "Value4"],
+    ["CombineNode[1]", "Result", "MultiplyNode[1]", "X"],
+    ["MultiplyNode[1]", "Result", "AddNode[1]", "X"],
+    ["AddNode[1]", "Result", "MultiplyNode[2]", "Y"],
+    ["CombineNode[2]", "Result", "MultiplyNode[2]", "X"],
+    ["MultiplyNode[2]", "Result", "ComponentMaskNode_XY", "Value"],
+    ["MultiplyNode[2]", "Result", "ComponentMaskNode_WZ", "Value"],
+    ["ComponentMaskNode_XY", "Result", "AddNode[2]", "X"],
+    ["ComponentMaskNode_WZ", "Result", "AddNode[2]", "Y"]
+    ],
+    "trigger_lines": {
+      "1": 
+      ["Texture2DNode[2]", "B", "CombineNode[1]", "Value3"]
+      
+    },
+    "updated_state": {
+      "1": [
+        ["Texture2DNode[2]", "B", "LinearInterpolateNode", "X"],
+        ["Texture2DNode[2]", "A", "LinearInterpolateNode", "Y"],
+        ["LinearInterpolateNode", "Result", "CombineNode[1]", "Value3"]
+      ],
+      "1_type": "add_single_node",
+      "Note": "remove_link_to_value4_on_pattern_combines"
+    }
+  },
+  "tattoo_combine_fix": {
+    "pattern_type": "surgical",
+    "principle_node_type": "CombineNode",
+    "Links": [
+      ["Texture2DNode", "RGB", "CombineNode", "Value1"],
+      ["Texture2DNode", "A", "CombineNode", "Value2"],
+      ["CombineNode", "Result", "MultiplyNode", "X"],
+      ["CombineNode", "Result", "LinearInterpolateNode", "X"],
+      ["MultiplyNode", "Result", "LinearInterpolateNode", "Y"]
+    ],
+    "trigger_lines": {
+      "1": 
+        ["Texture2DNode", "RGB", "CombineNode", "Value1"]
+    },
+    "updated_state": {
+      "1": [
+        ["Texture2DNode", "RGB", "MultiplyNode", "X"],
+        ["Texture2DNode", "RGB", "LinearInterpolateNode", "X"]
+      ],
+      "1_type": "skip_node"
+    }
+  },
+  "4ch_base_hair": {
+    "pattern_type": "complete",
+    "principle_node_type": "MultiplyNode",
+    "NG_Details": {
+      "name": "4ch_base_hair",
+      "color": "purple",
+      "sockets": {
+        "inputs": {},
+        "outputs": {}
+      }
+    },
+    "Links": [
+      ["CombineNode[1]", "Result", "SubtractNode[1]", "X"],
+      ["CombineNode[2]", "Result", "SubtractNode[2]", "X"],
+      ["SubtractNode[1]", "Result", "SignNode[1]", "Value"],
+      ["SubtractNode[1]", "Result", "AbsNode[1]", "Value"],
+      ["SubtractNode[2]", "Result", "SignNode[2]", "Value"],
+      ["SubtractNode[2]", "Result", "AbsNode[2]", "Value"],
+      ["SignNode[1]", "Result", "MaxNode[1]", "X"],
+      ["SignNode[2]", "Result", "MaxNode[1]", "Y"],
+      ["AbsNode[1]", "Result", "MaxNode[2]", "X"],
+      ["AbsNode[2]", "Result", "MaxNode[2]", "Y"],
+      ["MaxNode[1]",  "Result", "MultiplyNode", "X"],
+      ["MaxNode[2]",  "Result", "MultiplyNode", "Y"],
+      ["MultiplyNode", "Result", "AddNode", "X"],
+      ["AddNode", "Result", "ComponentMaskNode_X", "Value"],
+      ["AddNode", "Result", "ComponentMaskNode_Y", "Value"],
+      ["AddNode", "Result", "ComponentMaskNode_Z", "Value"],
+      ["AddNode", "Result", "ComponentMaskNode_W", "Value"]
+    ]
   }
 }

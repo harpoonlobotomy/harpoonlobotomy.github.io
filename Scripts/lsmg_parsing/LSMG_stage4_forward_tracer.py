@@ -1,4 +1,3 @@
-## correctly identifies the componentmasknode data_type by checking the name suffix (x/xy/etc)
 
 ## written for Blender 4.3
 # - harpoonlobotomy
@@ -78,18 +77,14 @@ def assign_locked_types(chains, node_data_type_map):
                         node_data_type_map[nid] = forced_type
                         locked_nodes.add(nid)
 
-            #if "componentmasknode" in node_type_name.lower():
-            #    print(f"{node_type_name} is {forced_type}")
-
     return locked_nodes
 
 def override_type_by_socket(node_type_name, socket_names):
-    texture2d_scalar_sockets = {"g", "y", "a", "b", "alpha", "r"}#, "m_outputa"}
+    texture2d_scalar_sockets = {"g", "y", "a", "b", "alpha", "r"}
 
     if "texture2dnode" in node_type_name.lower():
         normalized = {s.lower() for s in socket_names if s}
         if normalized & texture2d_scalar_sockets:
-            #print(f"{node_type_name} changed to scalar because of socket")
             return "scalar"
 
     return None
@@ -101,26 +96,21 @@ def assign_enum_socket_type(chains):
         for socket_key, enum_key in [("From_Socket", "From_Socket_Enum"), ("To_Socket", "To_Socket_Enum")]:
             sid = conn.get(socket_key)
             enum = conn.get(enum_key, "")
-        #    print(f"{sid}, {enum}")
             if sid and enum:
                 socket_type_map[sid] = enum
                 return
-
-    #for sid, enum in socket_type_map.items():
-        #print(f"{sid}: {enum}")
 
 def merge_input_types(inputs):
     if "color" in inputs:
         return "color"
     if "vector" in inputs:
         return "vector"
-        return "scalar"
 
 def iterative_type_propagation(chains, locked_nodes, node_data_type_map):
     output_map = build_output_map(chains)
     node_input_types = defaultdict(list)
     node_arrival_count = defaultdict(int)
-    socket_type_map = assign_enum_socket_type(chains)
+    socket_type_map = assign_enum_socket_type(chains) ## This is not used. surely it should be.
     work_queue = deque()
 
     # Initialize queue with nodes that have locked types
@@ -142,20 +132,19 @@ def iterative_type_propagation(chains, locked_nodes, node_data_type_map):
 
         for conn in output_map.get(current, []):
             to_node = conn["To_Node"]
-            from_socket = conn.get("From_Socket_ID", "?")
+            from_socket = conn.get("From_Socket_ID", "?") ## Here for future use with the socket_type_map. Not implemented, but the system works without.
             to_socket = conn.get("To_Socket_ID", "?")
 
             if to_node in locked_nodes:
                 continue
 
             connection_type = current_type
-            from_node_type = conn.get("From_Node_Type_Name", "")
+            from_node_type = conn.get("From_Node_Type_Name", "") 
             enum = conn.get("From_Socket_Enum", "")
             from_socket_names = {
                 conn.get("From_Socket_Name", ""),
                 conn.get("From_Internal_Socket", "")
             }
-
 
             # Enum override, with Color heuristic
             enum_override_type = enum_behaviour.get(enum.lower())
@@ -167,7 +156,7 @@ def iterative_type_propagation(chains, locked_nodes, node_data_type_map):
                 else:
                     connection_type = enum_override_type
 
-            # Special socket override (e.g., Texture2DNode heuristics)
+            # Special socket override (eg Texture2DNode heuristics)
             override_type = override_type_by_socket(from_node_type, from_socket_names)
             if override_type:
                 connection_type = override_type
@@ -202,6 +191,8 @@ def iterative_type_propagation(chains, locked_nodes, node_data_type_map):
                 node_data_type_map[to_node] = merged_type
                 work_queue.append(to_node)
 
+## NOTE: This is all at the node level. It should be at socket level, ie an output from a scalar socket should not be made Colour because the node is Colour type. Need to check how it actually behaves. I can't remember.
+
     return node_data_type_map, node_input_types, node_arrival_count
 
 def forward_trace(
@@ -214,7 +205,6 @@ def forward_trace(
     visited,
 ):
     if node_id in visited:
-        # Already expanded this subtree: stop recursion to avoid duplication
         return []
 
     visited.add(node_id)
@@ -303,7 +293,7 @@ def run(input_file: str, output_file: str):
 
     node_data_type_map = {}
     locked_nodes = assign_locked_types(chains, node_data_type_map)
-    assigned_sockets = assign_enum_socket_type(chains)
+    assigned_sockets = assign_enum_socket_type(chains) ## Again, this is not used. Surely it should be. I guess socket level overrides just don't use this?
     node_data_type_map, node_input_types, node_arrival_count = iterative_type_propagation(
         chains, locked_nodes, node_data_type_map
     )
@@ -323,8 +313,6 @@ def run(input_file: str, output_file: str):
 
     with open(output_file, "w") as f:
         json.dump(traced, f, indent=2)
-
-    #print("Done.")
 
 if __name__ == "__main__":
     import sys

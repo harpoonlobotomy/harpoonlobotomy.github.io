@@ -22,6 +22,28 @@
     ],
     "type": "ShaderNodeMath"
   },
+  "AbsNode_vector": {
+    "inputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "operation": "ABSOLUTE",
+    "outputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "type": "ShaderNodeVectorMath"
+  },
   "AddNode": {
     "autohide": true,
     "inputs": [
@@ -113,6 +135,35 @@
     ],
     "type": "ShaderNodeVectorMath"
   },
+  "Arctan2Node": {
+    "inputs": [
+      {
+        "identifier": "Value",
+        "index": 0,
+        "is_linked": true,
+        "name": "Value",
+        "type": "VALUE"
+      },
+      {
+        "identifier": "Value_001",
+        "index": 1,
+        "is_linked": true,
+        "name": "Value",
+        "type": "VALUE"
+      }
+    ],
+    "operation": "ARCTAN2",
+    "outputs": [
+      {
+        "identifier": "Value",
+        "index": 0,
+        "is_linked": true,
+        "name": "Value",
+        "type": "VALUE"
+      }
+    ],
+    "type": "ShaderNodeMath"
+  },
   "CeilNode": {
     "autohide": true,
     "inputs": [
@@ -194,6 +245,41 @@
     ],
     "type": "ShaderNodeClamp"
   },
+  "CombineNode_color": {
+    "inputs": [
+      {
+        "identifier": "Red",
+        "index": 0,
+        "is_linked": true,
+        "name": "Red",
+        "type": "VALUE"
+      },
+      {
+        "identifier": "Green",
+        "index": 1,
+        "is_linked": true,
+        "name": "Green",
+        "type": "VALUE"
+      },
+      {
+        "identifier": "Blue",
+        "index": 2,
+        "is_linked": true,
+        "name": "Blue",
+        "type": "VALUE"
+      }
+    ],
+    "outputs": [
+      {
+        "identifier": "Color",
+        "index": 0,
+        "is_linked": true,
+        "name": "Color",
+        "type": "RGBA"
+      }
+    ],
+    "type": "ShaderNodeCombineColor"
+  },
   "CombineNode_vector": {
     "autohide": true,
     "inputs": [
@@ -266,6 +352,19 @@
     ],
     "type": "ShaderNodeValue"
   },
+  "ConstantVector3Node": {
+    "inputs": [],
+    "outputs": [
+      {
+        "identifier": "Color",
+        "index": 0,
+        "is_linked": true,
+        "name": "Color",
+        "type": "RGBA"
+      }
+    ],
+    "type": "ShaderNodeRGB"
+  },
   "ConstantVector3Node_color": {
     "inputs": [],
     "outputs": [
@@ -313,6 +412,28 @@
       }
     ],
     "type": "ShaderNodeCombineXYZ"
+  },
+  "CosineNode": {
+    "inputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "operation": "COSINE",
+    "outputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "type": "ShaderNodeVectorMath"
   },
   "DivideNode": {
     "autohide": true,
@@ -507,6 +628,28 @@
       }
     ],
     "type": "ShaderNodeMath"
+  },
+  "FracNode_vector": {
+    "inputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "operation": "FRACTION",
+    "outputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "type": "ShaderNodeVectorMath"
   },
   "GreaterThanNode": {
     "inputs": [
@@ -1316,215 +1459,8 @@
     "type": "ShaderNodeMapRange"
   },
   "RemapNode_vector": {
+    "data_type": "FLOAT_VECTOR",
     "inputs": [
-      {
-        "identifier": "Value",
-        "index": 0,
-        "is_linked": true,
-        "name": "Value",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Value_001",
-        "index": 1,
-        "is_linked": true,
-        "name": "Value",
-        "type": "VALUE"
-      }
-    ],
-    "operation": "FRACT",
-    "outputs": [
-      {
-        "identifier": "Value",
-        "index": 0,
-        "is_linked": true,
-        "name": "Value",
-        "type": "VALUE"
-      }
-    ],
-    "type": "ShaderNodeMath"
-  },
-  "ShaderNodeAttribute": {
-    "inputs": [],
-    "outputs": [
-      {
-        "identifier": "Color",
-        "index": 0,
-        "is_linked": true,
-        "name": "Color",
-        "type": "RGBA"
-      },
-      {
-        "identifier": "Alpha",
-        "index": 3,
-        "is_linked": true,
-        "name": "Alpha",
-        "type": "VALUE"
-      }
-    ],
-    "type": "ShaderNodeAttribute"
-  },
-  "ShaderNodeBlackbody": {
-    "inputs": [],
-    "outputs": [],
-    "type": "ShaderNodeBlackbody"
-  },
-  "ShaderNodeBsdfPrincipled": {
-    "inputs": [
-      {
-        "identifier": "Base Color",
-        "index": 0,
-        "is_linked": true,
-        "name": "Base Color",
-        "type": "RGBA"
-      },
-      {
-        "identifier": "Metallic",
-        "index": 1,
-        "is_linked": true,
-        "name": "Metallic",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Roughness",
-        "index": 2,
-        "is_linked": true,
-        "name": "Roughness",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Alpha",
-        "index": 4,
-        "is_linked": true,
-        "name": "Alpha",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Normal",
-        "index": 5,
-        "is_linked": true,
-        "name": "Normal",
-        "type": "VECTOR"
-      },
-      {
-        "identifier": "Subsurface Weight",
-        "index": 8,
-        "is_linked": true,
-        "name": "Subsurface Weight",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Specular IOR Level",
-        "index": 13,
-        "is_linked": true,
-        "name": "Specular IOR Level",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Anisotropic",
-        "index": 15,
-        "is_linked": true,
-        "name": "Anisotropic",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Emission Color",
-        "index": 27,
-        "is_linked": true,
-        "name": "Emission Color",
-        "type": "RGBA"
-      }
-    ],
-    "outputs": [
-      {
-        "identifier": "BSDF",
-        "index": 0,
-        "is_linked": true,
-        "name": "BSDF",
-        "type": "SHADER"
-      }
-    ],
-    "type": "ShaderNodeBsdfPrincipled"
-  },
-  "ShaderNodeCombineColor": {
-    "inputs": [
-      {
-        "identifier": "Red",
-        "index": 0,
-        "is_linked": true,
-        "name": "Red",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Green",
-        "index": 1,
-        "is_linked": true,
-        "name": "Green",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Blue",
-        "index": 2,
-        "is_linked": true,
-        "name": "Blue",
-        "type": "VALUE"
-      }
-    ],
-    "outputs": [
-      {
-        "identifier": "Color",
-        "index": 0,
-        "is_linked": true,
-        "name": "Color",
-        "type": "RGBA"
-      }
-    ],
-    "type": "ShaderNodeCombineColor"
-  },
-  "ShaderNodeInvert": {
-    "inputs": [
-      {
-        "identifier": "Color",
-        "index": 1,
-        "is_linked": true,
-        "name": "Color",
-        "type": "RGBA"
-      }
-    ],
-    "outputs": [
-      {
-        "identifier": "Color",
-        "index": 0,
-        "is_linked": true,
-        "name": "Color",
-        "type": "RGBA"
-      }
-    ],
-    "type": "ShaderNodeInvert"
-  },
-  "ShaderNodeMapRange": {
-    "inputs": [
-      {
-        "identifier": "Value",
-        "index": 0,
-        "is_linked": true,
-        "name": "Value",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "From Min",
-        "index": 1,
-        "is_linked": true,
-        "name": "From Min",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "From Max",
-        "index": 2,
-        "is_linked": true,
-        "name": "From Max",
-        "type": "VALUE"
-      },
       {
         "identifier": "Vector",
         "index": 6,
@@ -1563,12 +1499,85 @@
     ],
     "outputs": [
       {
-        "identifier": "Result",
+        "identifier": "Vector",
+        "index": 1,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "type": "ShaderNodeMapRange"
+  },
+  "ShaderNodeAttribute": {
+    "inputs": [],
+    "outputs": [
+      {
+        "identifier": "Color",
         "index": 0,
         "is_linked": true,
-        "name": "Result",
-        "type": "VALUE"
+        "name": "Color",
+        "type": "RGBA"
       },
+      {
+        "identifier": "Alpha",
+        "index": 3,
+        "is_linked": true,
+        "name": "Alpha",
+        "type": "VALUE"
+      }
+    ],
+    "type": "ShaderNodeAttribute"
+  },
+  "ShaderNodeBlackbody": {
+    "inputs": [],
+    "outputs": [],
+    "type": "ShaderNodeBlackbody"
+  },
+  "ShaderNodeCombineXYZ": {
+    "inputs": [],
+    "outputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "type": "ShaderNodeCombineXYZ"
+  },
+  "ShaderNodeInvert": {
+    "inputs": [
+      {
+        "identifier": "Color",
+        "index": 1,
+        "is_linked": true,
+        "name": "Color",
+        "type": "RGBA"
+      }
+    ],
+    "outputs": [
+      {
+        "identifier": "Color",
+        "index": 0,
+        "is_linked": true,
+        "name": "Color",
+        "type": "RGBA"
+      }
+    ],
+    "type": "ShaderNodeInvert"
+  },
+  "RemapNode_vector_simple": {
+    "inputs": [
+      {
+        "identifier": "Vector",
+        "index": 6,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "outputs": [
       {
         "identifier": "Vector",
         "index": 1,
@@ -1606,27 +1615,6 @@
       }
     ],
     "type": "ShaderNodeMapping"
-  },
-  "ShaderNodeMath_ADD": {
-    "inputs": [
-      {
-        "identifier": "Value",
-        "index": 0,
-        "is_linked": true,
-        "name": "Value",
-        "type": "VALUE"
-      },
-      {
-        "identifier": "Value_001",
-        "index": 1,
-        "is_linked": true,
-        "name": "Value",
-        "type": "VALUE"
-      }
-    ],
-    "operation": "ADD",
-    "outputs": [],
-    "type": "ShaderNodeMath"
   },
   "ShaderNodeNewGeometry": {
     "inputs": [],
@@ -1827,6 +1815,20 @@
     ],
     "type": "ShaderNodeTexNoise"
   },
+  "ShaderNodeVectorMath_ADD": {
+    "inputs": [
+      {
+        "identifier": "Vector",
+        "index": 0,
+        "is_linked": true,
+        "name": "Vector",
+        "type": "VECTOR"
+      }
+    ],
+    "operation": "ADD",
+    "outputs": [],
+    "type": "ShaderNodeVectorMath"
+  },
   "ShaderNodeWavelength": {
     "inputs": [],
     "outputs": [],
@@ -1889,7 +1891,7 @@
     ],
     "type": "ShaderNodeMapRange"
   },
-  "SmoothStepNode_vector": {
+  "SmoothStepNode_color": {
     "data_type": "FLOAT_VECTOR",
     "inputs": [
       {
@@ -1925,7 +1927,7 @@
     ],
     "type": "ShaderNodeMapRange"
   },
-  "SmoothStepNode_color": {
+  "SmoothStepNode_vector": {
     "data_type": "FLOAT_VECTOR",
     "inputs": [
       {

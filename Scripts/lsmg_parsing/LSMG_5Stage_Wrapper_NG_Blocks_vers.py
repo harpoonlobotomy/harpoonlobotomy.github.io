@@ -1,9 +1,9 @@
-## Parses and processes .LSMG (material nodegraph) files from Baldur's Gate 3, into a form that Blender can read, using multiple scripts and supplementary files.
+## Parses and processes LSMG (material nodegraph) files from Baldur's Gate 3, into a form that Blender can read, using multiple scripts and supplementary files.
 
 ## To run:
-#python "F:\Python_Scripts\Template_Generator\LSMG_5Stage_Wrapper_NG_Blocks_vers.py" "D:\Steam\steamapps\common\Baldurs Gate 3\Data\Editor\Mods\Shared\Assets\Materials\Characters\CHAR_BASE_VT.lsmg" --named-temp --temp-dir "F:\test\new_pattern" --start-at 1
+#python "F:\Python_Scripts\utilities\access_point_scripts\LSMG_5Stage_Wrapper.py" "D:\Steam\steamapps\common\\Baldurs Gate 3\Data\Editor\Mods\Shared\\Assets\Materials\\Characters\CHAR_Skin_Head_v3.lsmg" --named-temp --temp-dir "F:\test\new_pattern" --start-at 1
 
-#Created over July and August 2025
+#Created over Jul-Sept 2025
 # - harpoonlobotomy
 
 import os
@@ -28,6 +28,9 @@ def import_script(script_filename, module_name):
     spec.loader.exec_module(module)
     return module
 
+def filepath_is(filename):
+    return os.path.join(SCRIPT_DIR, filename)
+
 def make_temp_path(stage_name, input_basename, use_named_tmp, temp_dir, ext=".json"):
     if use_named_tmp:
         return os.path.join(temp_dir, f"{stage_name}_tmp_{input_basename}{ext}")
@@ -43,11 +46,12 @@ def run_pipeline(input_lsmg_path, use_named_tmp=True, temp_dir="temp_pipeline_ou
     LSMG_stage1_xml_block_extractor = import_script("LSMG_stage1_xml_block_extractor.py", "stage1")
     LSMG_stage2_txt_to_json = import_script("LSMG_stage2_txt_to_json.py", "stage2")
     LSMG_stage3_chains_from_json = import_script("LSMG_stage3_chains_from_json.py", "stage3")
-    ng_blocks = import_script("nodesequence_tracer_pseudonode_cli.py", "ng_blocks")
+    ng_blocks = import_script("pattern_nodetracer.py", "ng_blocks")
     LSMG_stage4_forward_tracer = import_script("LSMG_stage4_forward_tracer.py", "stage4")
-    LSMG_stage5_merge_2and5_final_output = import_script("LSMG_stage5_merge_2and5_final_output_ngblocks_vers.py", "stage5")
+    LSMG_stage5_merge_2and5_final_output = import_script("LSMG_stage5_merge_2and4_make_final.py", "stage5")
 
     # Stage 1
+    print("Starting Stage 1 processing...")
     txt_out = make_temp_path("stage_1", base_name, use_named_tmp, temp_dir, ext=".txt")
     if 1 in stages_to_run:
         LSMG_stage1_xml_block_extractor.run(input_lsmg_path, txt_out)
@@ -77,10 +81,10 @@ def run_pipeline(input_lsmg_path, use_named_tmp=True, temp_dir="temp_pipeline_ou
     if 4 in stages_to_run:
         if disable_patterns:
             print("disable_patterns is True; not applying pattern data this run.")
-            pattern_data_path = "blank_for_test.json" # <-- blank file for no patterns testing. Cannot currently switch patterns 'off' otherwise.
+            pattern_data_path = filepath_is("blank_for_test.json") # <-- blank file for no patterns testing. Cannot currently switch patterns 'off' otherwise.
         else:
             print("Using pattern data.")
-            pattern_data_path = "pattern_mapping.json" # <-- current full file
+            pattern_data_path = filepath_is("pattern_mapping.json")
         ng_blocks.run(json3_out, ng_blocks_out, pattern_data_path),
         LSMG_stage4_forward_tracer.run(json3_out, json4_out)
         print(f"{base_name} Stage Four completed.")
@@ -88,8 +92,8 @@ def run_pipeline(input_lsmg_path, use_named_tmp=True, temp_dir="temp_pipeline_ou
         print(f"{base_name} Skipping Stage Four.")
 
     # Stage 5 (with bundled reference files)
-    blender_ref = "native_node_ref.json"
-    exported_groups = "nodegroup_blueprints.json"
+    blender_ref = filepath_is("native_node_ref.json")
+    exported_groups = filepath_is("nodegroup_blueprints.json")
     final_out = make_temp_path("stage_5", base_name, use_named_tmp, temp_dir)
 
     if 5 in stages_to_run:
@@ -118,7 +122,7 @@ if __name__ == "__main__":
     print("Args received:", vars(args))
     all_stages = {1, 2, 3, 4, 5}
 
-    # Parser to skip stages, ignoring empty strings
+    # Parse skip stages, ignoring empty strings
     skip_stages = set()
     if args.skip_stages.strip():
         skip_stages = set(int(s) for s in args.skip_stages.split(",") if s.strip().isdigit())
@@ -129,11 +133,14 @@ if __name__ == "__main__":
     if not stages_to_run:
         print("No stages to run after applying --start-at and --skip-stages filters. Exiting.")
         exit(0)
-
-    run_pipeline(
-        args.input_file,
-        use_named_tmp=args.named_temp,
-        temp_dir=args.temp_dir,
-        stages_to_run=stages_to_run,
-        disable_patterns=args.disable_patterns
-    )
+    
+    try:
+        run_pipeline(
+            args.input_file,
+            use_named_tmp=args.named_temp,
+            temp_dir=args.temp_dir,
+            stages_to_run=stages_to_run,
+            disable_patterns=args.disable_patterns
+        )
+    except Exception as e:
+        print("Failed to run pipeline: ", e)

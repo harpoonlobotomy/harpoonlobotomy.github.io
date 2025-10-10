@@ -1,4 +1,4 @@
-## Takes in Stage 3 parser .json file and pattern data .json file. Expandable as new Patterns are found.
+## Takes in Stage 3 parser .json file. Uses 'pattern_mapping.json' for reference when looking for patterns.
 
 ## written for Blender 4.3
 # - harpoonlobotomy
@@ -6,9 +6,7 @@
 import json
 import collections
 from collections import defaultdict
-from pprint import pprint
 from itertools import chain
-import copy
 import re
 
 patterns = {}
@@ -27,15 +25,12 @@ def load_graph_links(json_data):
 
         from_socket_id = conn["From_Socket"]
         to_socket_id = conn["To_Socket"]
-
         from_socket = conn["From_Socket_Name"]
         to_socket = conn["To_Socket_Name"]
 
-        # Record actual link
         links.append((from_node, from_socket, to_node, to_socket))
 
         links_detailed.append((from_node, from_socket, from_socket_id, to_node, to_socket, to_socket_id))
-        # Record types
         node_types[from_node] = from_type
         node_types[to_node] = to_type
 
@@ -51,19 +46,72 @@ def build_graph(links):
 
     return forward_map, reverse_map
 
-def extract_pattern_types(pattern_data, pattern):
-    #print(pattern_data)
-    pattern_links = pattern_data[pattern]["Links"]
+
+def remove_dead_ends(node_types, json_data):
+
+    to_nodes = []
+    from_nodes = []
+
+    for conn in json_data.values():
+        from_node = conn["From_Node"]
+        to_node = conn["To_Node"]
+        to_nodes.append(to_node)
+        from_nodes.append(from_node)
+
+    dead_ends = set()
+    first_run = True
+    counter = 0
+    running = True
+    material_node_id = None
+
+    def loop_the_map_to_find_dead_ends(to_nodes, from_nodes, dead_ends, first_run, counter, material_node_id):
+        # This bit could be improved upon so heavily. I'll rewrite it later.
+        new_map = []
+        for to_node in to_nodes:
+            if first_run:
+                nodetype = node_types.get(to_node)
+                if 'material' in nodetype.lower():
+                    material_node_id = to_node
+                    counter += 1
+                    return to_nodes, material_node_id
+            else:
+                if to_node not in from_nodes and to_node != material_node_id:
+                    counter += 1
+                    dead_ends.add(to_node)
+                else:
+                    
+                    new_map.append(to_node)
+
+        first_run = False
+        if counter == 0:
+            return new_map, False
+        return new_map, counter
+
+    counter_2 = 0
+    still_running = None
+    while running:
+        if counter_2 == 0:
+            _, material_node_id = loop_the_map_to_find_dead_ends(to_nodes, from_nodes, dead_ends, first_run, counter, material_node_id)
+            counter_2 += 1
+        else:
+            first_run = False
+            to_nodes, still_running = loop_the_map_to_find_dead_ends(to_nodes, from_nodes, dead_ends, first_run, counter, material_node_id)
+            counter_2 += 1
+            if not still_running:
+                running = False
+    return dead_ends
+
+
+def extract_pattern_types(pattern_data_file, pattern):
+    pattern_links = pattern_data_file[pattern]["Links"]
     pattern_nodes = set()
     pattern_node_types = {}
     for src, _, tgt, _ in pattern_links:
         for name in [src, tgt]:
-            #print(name)
             pattern_nodes.add(name)
             if name not in pattern_node_types:
                 base = name.split("[")[0]
                 pattern_node_types[name] = base
-    #print(pattern_node_types)
 
     return pattern_node_types, pattern_nodes
 
@@ -73,7 +121,6 @@ def build_candidate_pool(node_types, pattern_node_types, principle_node_type, pr
         base_to_ids[base_type].add(node_id)
         if base_type == principle_node_type:
             principle_group.add(node_id)
-            #print(f"Base = {node_id}")
 
     candidates = {}
     for pattern_node, base_type in pattern_node_types.items():
@@ -82,7 +129,6 @@ def build_candidate_pool(node_types, pattern_node_types, principle_node_type, pr
     return candidates
 
 def apply_pattern_constraints(pattern_links, candidates, forward_map, reverse_map, principle_group):
-    
     changed = True
     grouped_candidates = {}  # group_id -> role -> set(node_ids)
     node_id_to_group = {}    # node_id -> group_id
@@ -124,10 +170,8 @@ def apply_pattern_constraints(pattern_links, candidates, forward_map, reverse_ma
                     if rev_target_node != to_node or rev_target_sock != to_sock:
                         continue
                     for source_node, actual_sock in reverse_sources:
-                        #print(f"Reverse match candidate: {source_node} to {rev_target_node} via {actual_sock}")
 
                         if source_node in candidates[from_role] and actual_sock == from_sock:
-                            #print(f"[MATCH] {source_node} feeds {to_node} on socket {to_sock}")
                             valid_from.add(source_node)
                             valid_to.add(to_node)
 
@@ -145,7 +189,6 @@ def apply_pattern_constraints(pattern_links, candidates, forward_map, reverse_ma
                             else:
                                 deferred_group_propagation[to_node].append((from_node, from_role))
 
-            # Candidate set filtering
             old_from = candidates[from_role]
             old_to = candidates[to_role]
             new_from = old_from & valid_from
@@ -160,9 +203,8 @@ def apply_pattern_constraints(pattern_links, candidates, forward_map, reverse_ma
                 changed = True
 
             if not new_from or not new_to:
-                return False  # Prune failed
+                return False
 
-    # Deferred group propagation
     new_deferred = defaultdict(list)
     for from_node, links in deferred_group_propagation.items():
         current_group = node_id_to_group.get(from_node)
@@ -177,11 +219,9 @@ def apply_pattern_constraints(pattern_links, candidates, forward_map, reverse_ma
 
     deferred_group_propagation = new_deferred
 
-    print("[INFO] Constraint propagation completed successfully.")
     return grouped_candidates
 
 def propagate_groups_from_seed_nodes(candidates, pattern_links, forward_map, reverse_map, pattern_name, principle_group):
-    
     node_to_group = {}
     exhausted = set()
     frontier = collections.deque()
@@ -190,46 +230,32 @@ def propagate_groups_from_seed_nodes(candidates, pattern_links, forward_map, rev
     to_node = None
     to_socket = None
 
-    # track potential roles per node and candidates per role
+    # Track potential roles per node and candidates per role
     node_to_roles = defaultdict(set)   # node_id -> set of possible roles (e.g. "LengthNode[1]")
-    role_to_candidates = defaultdict(set)  # role -> set of node_ids that can be that role
+    role_to_candidates = defaultdict(set)  # role -> set of node_ids that may be that role
 
-    print("\nSeeding groups from principle_group:")
     for role, node_ids in candidates.items():
         for node_id in node_ids:
             if node_id in principle_group:
-                #print(node_id)
-                group_id = f"{node_id}/{pattern_name}"  # Seed group = principle node itself
+                group_id = f"{node_id}/{pattern_name}"
                 node_to_group[node_id] = group_id
                 frontier.append((node_id, group_id))
-                # Principle nodes must have their pattern role known (usually themselves)
                 node_to_roles[node_id].add(role)
                 role_to_candidates[role].add(node_id)
-                #print(f"  Seed: node {node_id} -> group {group_id}, role {role}")
 
     while frontier:
         current_node, current_group = frontier.popleft()
         if current_node in exhausted:
-            #print(f"Current node {current_node} is exhausted")
             continue
 
-        #print(f"\nProcessing node {current_node} in group {current_group}")
-
-        # get all potential roles
         current_roles = node_to_roles.get(current_node, set())
 
-        # check each role pattern linked to this node's roles to find connected nodes
+        # Check each role pattern linked to this node's roles, to find connected nodes
         for role in current_roles:
-            #print(role)
-        # look at all pattern links where this role is 'from' (outgoing)
             for from_role, from_socket, to_role, to_socket in pattern_links:
-                #print(f"current node: {current_node}, 'role': {role}, from role: {from_role}, to role: {to_role}")
                 if from_role != role:
-                    #print(f"Not a match, looking for {from_role} to be {role}.")
                     continue
 
-                #print(f"Potential from_role match for {role}")
-                # check all forward connections of current_node on from_socket
                 forward_targets = forward_map.get((current_node, from_socket), [])
                 for to_node, actual_to_socket in forward_targets:
                     if to_node in candidates[to_role] and actual_to_socket == to_socket:
@@ -242,28 +268,16 @@ def propagate_groups_from_seed_nodes(candidates, pattern_links, forward_map, rev
 
                     # Assign group and roles
                     if to_node not in node_to_group:
-                        #print(f"Adding to_node {to_node} to node_to_group")
                         node_to_group[to_node] = current_group
                         frontier.append((to_node, current_group))
-                        #print(f"  Forward link: {current_node}({role}) -> {to_node} ({to_role}) [new group assignment]")
-                    #else:
-                        #print(f"  Forward link: {current_node}({role}) -> {to_node} ({to_role}) [already in group {node_to_group[to_node]}]")
-
-                    # Assign possible role to to_node
                     if to_role not in node_to_roles[to_node]:
                         node_to_roles[to_node].add(to_role)
                         role_to_candidates[to_role].add(to_node)
-                        #print(f"Adding to_role {to_role} to node_to_roles")
 
-            # Look at all pattern links where this role is 'to' (incoming)
             for from_role, from_socket, to_role, to_socket in pattern_links:
                 if to_role != role:
-                    #print(f"Not a match, looking for {from_role} to be {role}.")
                     continue
-                #else:
-                    #print(f"Potential to_role match for {to_role}")
 
-                # Check all reverse connections of current_node on to_socket
                 reverse_sources = reverse_map.get((current_node, to_socket), [])
                 for from_node, actual_from_socket in reverse_sources:
                     if from_node in candidates[from_role] and actual_from_socket == from_socket:
@@ -274,49 +288,38 @@ def propagate_groups_from_seed_nodes(candidates, pattern_links, forward_map, rev
                     if from_node not in node_to_group:
                         node_to_group[from_node] = current_group
                         frontier.append((from_node, current_group))
-                        #print(f"  Reverse link: {current_node}({role}) <- {from_node} ({from_role}) [new group assignment]")
-                    #else:
-                        #print(f"  Reverse link: {current_node}({role}) <- {from_node} ({from_role}) [already in group {node_to_group[from_node]}]")
 
-                    # Assign possible role to from_node
                     if from_role not in node_to_roles[from_node]:
                         node_to_roles[from_node].add(from_role)
                         role_to_candidates[from_role].add(from_node)
-                        #print(f"Adding from_role {from_role} to node_to_roles")
 
         exhausted.add(current_node)
 
     return node_to_group, node_to_roles, role_to_candidates
 
 def refine_candidates_by_socket_connectivity(node_to_group, node_to_roles, role_to_candidates, pattern_links, forward_map, reverse_map):
-    # Fresh mappings to avoid mutating original sets during iteration
+
     new_node_to_roles = {node: set() for node in node_to_roles}
     new_role_to_candidates = {role: set() for role in role_to_candidates}
 
+    # For each role, check each candidate node:
     for role, candidates in role_to_candidates.items():
-        from_role, from_sock, to_role, to_sock = None, None, None, None
-        # Find pattern_links involving this role (as from_role or to_role)
+        f_role, f_sock, t_role, t_sock = None, None, None, None
         related_links = [link for link in pattern_links if role == link[0] or role == link[2]]
-
         for node_id in candidates:
-            # Check if node_id satisfies all pattern links for this role
             matches_all = True
 
             for link in related_links:
                 f_role, f_sock, t_role, t_sock = link
 
                 if role == f_role:
-                    # node_id should have a forward connection on f_sock to some candidate in t_role --!
                     targets = forward_map.get((node_id, f_sock), [])
-                    # target node must be candidate in role_to_candidates[t_role] with matching socket t_sock
                     if not any((target_node in role_to_candidates.get(t_role, set()) and actual_sock == t_sock)
                                for target_node, actual_sock in targets):
                         matches_all = False
                         break
 
                 elif role == t_role:
-                    # node_id should have reverse connection on t_sock from some candidate in f_role
-                    # Find sources from reverse_map
                     sources = reverse_map.get((node_id, t_sock), [])
                     if not any((source_node in role_to_candidates.get(f_role, set()) and actual_sock == f_sock)
                                for source_node, actual_sock in sources):
@@ -327,7 +330,6 @@ def refine_candidates_by_socket_connectivity(node_to_group, node_to_roles, role_
                 new_role_to_candidates[role].add(node_id)
                 new_node_to_roles.setdefault(node_id, set()).add(role)
 
-    # Remove empty entries to keep things tidy
     new_node_to_roles = {k: v for k, v in new_node_to_roles.items() if v}
     new_role_to_candidates = {k: v for k, v in new_role_to_candidates.items() if v}
 
@@ -360,26 +362,19 @@ def find_external_connections(forward_map, reverse_map, matched_nodes, node_to_r
 def build_grouped_candidates(node_to_group, node_to_roles, pattern_nodes):
 
     grouped_candidates = defaultdict(lambda: defaultdict(set))
-    grouped_candidates_temp = defaultdict(lambda: defaultdict(set))
-    test_number = len(pattern_nodes) - 3
-    for node_id, group_id in node_to_group.items():
 
+    grouped_candidates_temp = defaultdict(lambda: defaultdict(set))
+    test_number = len(pattern_nodes) - 1
+    for node_id, group_id in node_to_group.items():
         roles = node_to_roles.get(node_id, set())
 
         for role in roles:
             grouped_candidates_temp[group_id][role].add(node_id)
 
-
     for group_id, role_map in grouped_candidates_temp.items():
-        
         group = group_id
         role_uniqueness = set()
         if len(role_map) > test_number:
-            for role in role_map.values():
-                if len(role) > 1:
-                    #print(role)
-                    for items in role:
-                        print#(items)
             for role, node_id in role_map.items():
                 for id in node_id:
                     if id in role_uniqueness:
@@ -389,15 +384,275 @@ def build_grouped_candidates(node_to_group, node_to_roles, pattern_nodes):
                 if id in role_uniqueness:
                     grouped_candidates[group][role].add(id)
 
-
         for role, nodes in role_map.items():
             role_map[role] = sorted(nodes)
+    return dict(grouped_candidates)
+
+def get_surgical_data(pattern_name, pattern_data, grouped_candidates, forward_map, links_detailed):
+
+    all_links_for_current_pattern = {}
+
+    trigger_lines = pattern_data.get("trigger_lines")
+    pattern_amendments = {}
+    for pattern in grouped_candidates.values():
+        print()
+        print(f" Starting surgical pattern for {pattern_name}.")
+        
+        for trigger_number in trigger_lines:
+            add_node_dict = {}
+            add_single_node = False
+            added_node_name = startsock_out_id = endsock_in_id = None
+            trigger_fromnode, trigger_fromsock, trigger_tonode, trigger_tosock = trigger_lines[trigger_number]
+            trigger_type = pattern_data.get("updated_state").get(trigger_number + "_type")
+            if trigger_type == "add_single_node":
+                add_single_node = True
+            else:
+                add_single_node = False
+            pattern_amendments[trigger_number] = {}
+            pattern_dict = pattern_amendments[trigger_number][trigger_type] = {}
+            current_trigger_links = pattern_data["updated_state"].get(trigger_number)
+            print("    Trigger type: ", trigger_type)
+
+            fromnode_id = next(iter(pattern.get(trigger_fromnode, [])), None)
+            tonode_id = next(iter(pattern.get(trigger_tonode, [])), None)
             
-    return dict(grouped_candidates  )
+            pattern_dict.update({
+                "start_node": {
+                    trigger_fromnode: fromnode_id},
+                "start_sock": trigger_fromsock,
+                "end_node": {
+                    trigger_tonode: tonode_id},
+                "end_sock": trigger_tosock
+            })
+            
+            found_fromnode = any(lst[0] == trigger_fromnode for lst in current_trigger_links)
+            found_tonode = any(lst[2] == trigger_tonode for lst in current_trigger_links)
+
+            if not (found_fromnode or found_tonode):
+                print(f"Pattern `{pattern_name} cannot complete: trigger fromnode and/or tonode not found in links. Returning.")
+                return
+
+            all_links_for_current_pattern[trigger_number + "_links"] = {}
+            newlink = all_links_for_current_pattern[trigger_number + "_links"] = {}
+
+            if trigger_type == "add_link":
+                for i, link in enumerate(current_trigger_links):
+                    start_sock = link[1]
+                    end_sock = link[3]
+                    pattern_dict.update({
+                        "start_sock": {start_sock: "unknown"},
+                        "end_sock": {end_sock: "unknown"}
+                    })
+                    newlink[i] = {
+                        "from_node": fromnode_id,
+                        "from_sock": start_sock + "___unknown",
+                        "to_node": tonode_id,
+                        "to_sock": end_sock + "___unknown"
+                    }
+                
+            if trigger_type != "add_link":
+
+                sock = value = values_test = None
+                values_test = pattern_data.get("updated_state").get(trigger_number + "_default_values")
+                if values_test:
+                    default_values_nodes = pattern_data.get("updated_state").get(trigger_number + "_default_values").items()
+                    for node in default_values_nodes:
+                        node, sock_and_value = node
+                        for sock, value in sock_and_value.items():
+                            pattern_amendments.update({
+                                trigger_number + "_default_values": {
+                                    node: {sock: value}}})
+                to_counter = 0
+                from_counter = 0
+                for i, link in enumerate(current_trigger_links):
+                    if add_single_node:
+                        if link[0] == trigger_fromnode:
+                            if link[2] != trigger_tonode:
+                                if not add_node_dict:
+                                    add_node_dict = {}
+                                _,_,added_node_name, added_to_sock = link
+                                added_node_id = added_node_name + "_" + fromnode_id + "_" + str(i) + "_" + str(trigger_number),
+                                added_to_sock_id = added_to_sock + "_" + trigger_fromsock + "_" + str(i) + "_" + str(trigger_number)
+                                if to_counter != 0:
+                                    add_node_dict.update({
+                                        "added_to_sock_" + str(to_counter): added_to_sock,
+                                        "added_to_sock_id_"  + str(to_counter): added_to_sock_id                                   
+                                    })
+                                else:
+                                    add_node_dict.update({
+                                        "added_node": added_node_name,
+                                        "added_node_id": added_node_id[0],
+                                        "added_to_sock": added_to_sock,
+                                        "added_to_sock_id": added_to_sock_id
+                                    })
+                                to_counter += 1
+
+                        if link[0] == added_node_name and added_node_name:
+                            
+                            added_from_sock = link[1]
+                            added_from_sock_id = added_from_sock + "_" + trigger_tosock + "_" + str(i) + "_" + str(trigger_number)
+                            if from_counter != 0:
+                                add_node_dict.update({
+                                        "added_from_sock_" + str(from_counter): added_from_sock,
+                                        "added_from_sock_id_" + str(from_counter): added_from_sock_id
+                                    })      
+                            else:
+                                add_node_dict.update({
+                                    "added_from_sock": added_from_sock,
+                                    "added_from_sock_id": added_from_sock_id
+                                })
+                            from_counter += 1
+
+                for detailed_link in links_detailed:
+                    if startsock_out_id and endsock_in_id:
+                        pattern_dict.update({
+                            "start_sock": {
+                                trigger_fromsock: startsock_out_id
+                            },
+                            "end_sock": {
+                                trigger_tosock: endsock_in_id
+                            }})
+                        break
+                    
+                    if len(detailed_link) != 6:
+                        continue
+                    out_node_id = out_socket = out_socket_id = in_node_id = in_socket = in_socket_id = None
+                    if detailed_link[0] == fromnode_id or detailed_link[3] == tonode_id: ## think this is robust enough, maybe.
+                        out_node_id, out_socket, out_socket_id, in_node_id, in_socket, in_socket_id = detailed_link
+                        if out_node_id == fromnode_id and out_socket == trigger_fromsock:
+                            startsock_out_id = out_socket_id
+                        if in_node_id == tonode_id and in_socket == trigger_tosock:
+                            endsock_in_id = in_socket_id
+
+
+                for i, link in enumerate(current_trigger_links):
+                    from_node, from_sock, to_node, to_sock = link
+                    newlink[i] = {
+                    }
+                        
+                    if from_node == trigger_fromnode:
+                        newlink[i].update({"from_node": fromnode_id})
+                        if from_sock == trigger_fromsock:
+                            newlink[i].update({
+                                "from_sock": next(iter(pattern_dict["start_sock"].values()))
+                            })
+                    else:
+                        test = next(iter((grouped_candidates.values())))
+                        for candidate, id in test.items():
+                            if candidate == from_node:
+                                id = next(iter(id))
+                                newlink[i].update({"from_node": id})
+                    
+                    if to_node == trigger_tonode:
+                        newlink[i].update({"to_node": tonode_id})
+                        if to_sock == trigger_tosock:
+                            newlink[i].update({
+                                "to_sock": next(iter(pattern_dict["end_sock"].values()))
+                            })
+                    else:
+                        test = next(iter((grouped_candidates.values())))
+                        for candidate, id in test.items():
+                            if candidate == to_node:
+                                id = next(iter(id))
+                                newlink[i].update({"to_node": id})
+
+                    if len(newlink[i]) < 4:
+
+                        dict1 = {"from_node": from_node, "from_sock": from_sock, "to_node": to_node, "to_sock": to_sock}
+                        dict2 = newlink[i]
+                        for k, v in dict1.items():
+                            dict2.setdefault(k, v)
+                        newlink[i] = dict2
+                    
+                    if add_single_node:
+                        added_node_id = add_node_dict["added_node_id"]
+                        fromnode = newlink[i].get("from_node")
+                        fromsock = newlink[i].get("from_sock")
+                        tonode = newlink[i].get("to_node")
+                        tosock = newlink[i].get("to_sock")
+
+                        if not fromsock.isdigit():
+                            if not fromnode.isdigit():
+                                added_fromsock = add_node_dict["added_from_sock_id"]
+                                if fromnode in added_node_id:
+                                    if fromsock in added_from_sock:
+                                        newlink[i].update({
+                                            "from_node": added_node_id,
+                                            "from_sock": added_fromsock
+                                        })
+                                    else:
+                                        if from_counter > 1:
+                                            for idx in range(from_counter):
+                                                if idx == 0:
+                                                    continue
+                                                test = add_node_dict.get("added_from_sock_id_" + str(idx))
+                                                if tosock in test:
+                                                    newlink[i].update({
+                                                        "from_node": added_node_id,
+                                                        "from_sock": test      
+                                                    })                                
+                        if not tosock.isdigit():
+                            if not tonode.isdigit():
+                                added_tosock = add_node_dict["added_to_sock_id"]
+                                if tonode in added_node_id:
+                                    if tosock in added_tosock:
+                                        newlink[i].update({
+                                            "to_node": added_node_id,
+                                            "to_sock": added_tosock      
+                                        })
+                                    else:
+                                        if to_counter > 1:
+                                            for idx in range(to_counter):
+                                                if idx == 0:
+                                                    continue
+                                                test = add_node_dict.get("added_to_sock_id_" + str(idx))
+                                                if tosock in test:
+                                                    newlink[i].update({
+                                                        "to_node": added_node_id,
+                                                        "to_sock": test      
+                                                    })                        
+                if add_single_node:
+                    pattern_amendments.update({
+                        str(trigger_number) + "_add_node": add_node_dict
+                    })
+                
+                if "skip_node" == str(trigger_type):
+                    end_node = pattern_dict["end_node"]
+                    pattern_dict.update({
+                        "node_to_skip": end_node})
+
+    for index in all_links_for_current_pattern.values():
+        for idx, link in index.items():
+
+            def reorder_node_fields(link):
+                desired_order = [
+                    "from_node",
+                    "from_sock",
+                    "to_node",
+                    "to_sock"
+                ]
+
+                from collections import OrderedDict
+                ordered = OrderedDict()
+                for key in desired_order:
+                    if key in link:
+                        ordered[key] = link[key]
+                for key in link:
+                    if key not in ordered:
+                        ordered[key] = link[key]
+                return ordered
+
+        link = reorder_node_fields(link)
+        index.update({idx: link})
+
+    
+    if all_links_for_current_pattern:
+        pattern_amendments.update(all_links_for_current_pattern)
+
+    return pattern_amendments
 
 def build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_to_ends, pattern_links, graph_links, links_detailed, principle_group):
 
-    # Build name → socket lookup from pattern_links
     from collections import defaultdict
     name_to_input_socket = defaultdict(set)
     name_to_output_socket = defaultdict(set)
@@ -435,8 +690,6 @@ def build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_
         id_to_input_name[in_socket_id].add(in_name)
         id_to_output_name[out_socket_id].add(out_name)
 
-    #for node_id, socket_names in name_to_input_socket_all.items():
-        #print(f"{node_id}: {[repr(s) for s in socket_names]}")
     ng_pattern_blocks = {}
 
     for group_id, role_to_nodes in grouped_candidates.items():
@@ -456,8 +709,6 @@ def build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_
             "m_Inputs": {"Connectors": []},
             "m_Outputs": {"Connectors": []}
         }
-        #print("DEBUG starts:", list(starts.keys()))
-        #print("DEBUG first links:", links_detailed[:10])
 
         # INPUTS
         for node_id, node_name in starts.items():
@@ -465,10 +716,8 @@ def build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_
                 continue
 
             for detailed_link in links_detailed:
-                #print(detailed_link)
                 out_name, out_socket, out_socket_id, in_name, in_socket, in_socket_id = detailed_link
                 if in_name == node_id:
-                    #print(f"Adding connector: Socket_Id={in_socket_id}, Conn_Name={in_socket}, Conn_name_2={node_name}")
                     group_data["m_Inputs"]["Connectors"].append({
                         "Socket_Id": in_socket_id,
                         "Conn_Type": "z:Ref",
@@ -477,7 +726,7 @@ def build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_
                     })
 
                     group_data["m_Inputs"]["Connectors"] = interleave_connectors(group_data["m_Inputs"]["Connectors"])
-                    group_data["m_Inputs"]["Connectors"].sort(key=lambda x: x["Conn_name_2"])#x["Socket_Id"])  # or use Conn_Name
+                    group_data["m_Inputs"]["Connectors"].sort(key=lambda x: x["Conn_name_2"])
 
         # OUTPUTS
         for node_id, node_name in ends.items():
@@ -509,13 +758,12 @@ def interleave_connectors(connector_list, name_key="Conn_name_2"):
             prefix, index = match.groups()
             grouped[prefix].append((int(index), conn))
         else:
-            grouped[""].append((0, conn))  # fallback group for unmatched
+            grouped[""].append((0, conn))
 
     for prefix in grouped:
-    # sort first by index from brackets in Conn_name_2, then by Conn_Name
         grouped[prefix].sort(key=lambda x: (x[0], x[1]["Conn_Name"]))
 
-        sorted_prefixes = sorted(grouped.keys())  # ensure consistent alphabetical interleaving
+        sorted_prefixes = sorted(grouped.keys())
 
     max_len = max(len(v) for v in grouped.values())
     interleaved = []
@@ -524,74 +772,90 @@ def interleave_connectors(connector_list, name_key="Conn_name_2"):
             group = grouped[prefix]
             if i < len(group):
                 interleaved.append(group[i][1])
+
     return interleaved
 
 def export_to_json_pseudonode(output_path, combined_output):
     with open(output_path, 'w', encoding='utf-8') as f_out:
         json.dump(combined_output, f_out, indent=2)
     print(f"[Info] Wrote pattern sequence data to '{output_path}'")
+    print("             __________________________________________________________________")
+    print(" ")
 
 # === MAIN DRIVER ===
-def run(json_data_path, ng_blocks_out, pattern_data_path):
+def run(json_data_path, ng_blocks_out, pattern_data_file_path):
 
-    with open(json_data_path) as f:
-        json_data = json.load(f)
+    try:
+        with open(json_data_path) as f:
+            json_data = json.load(f)
 
-    with open(pattern_data_path) as f:
-        pattern_data = json.load(f)
-
+        with open(pattern_data_file_path) as f:
+            pattern_data_file = json.load(f)
+    except Exception as e:
+        print(f"Failed to open JSON data or pattern file: {e}")
+    print()
     print("[INFO] Building graph...")
     graph_links, node_types, links_detailed = load_graph_links(json_data)
-    forward_map, reverse_map = build_graph(graph_links)    #<<-----------------these two are JSON data based, not Pattern
+    forward_map, reverse_map = build_graph(graph_links)
+    dead_ends = remove_dead_ends(node_types, json_data)
 
-    for pattern in pattern_data:
-        nodegroup_data = pattern_data[pattern]
-        principle_node_type = nodegroup_data.get("principle_node_type")
-        if not principle_node_type:
-            principle_node_type = "CombineNode"
-        pattern_name = pattern
-        principle_group = set()
+    for pattern in pattern_data_file:
+        if pattern == "dead_ends":
+            pattern_type = pattern_name = pattern
+        else:
+            pattern_data = pattern_data_file[pattern]
+            principle_node_type = pattern_data.get("principle_node_type")
+            if not principle_node_type:
+                principle_node_type = "CombineNode"
+            pattern_name = pattern
+            principle_group = set()
 
-        pattern_links = pattern_data[pattern]["Links"]
-        print("[INFO] Processing pattern...")
-        pattern_node_types, pattern_nodes = extract_pattern_types(pattern_data, pattern)
-        candidates = build_candidate_pool(node_types, pattern_node_types, principle_node_type, principle_group)
+            pattern_links = pattern_data_file[pattern]["Links"]
+            pattern_node_types, pattern_nodes = extract_pattern_types(pattern_data_file, pattern)
+            candidates = build_candidate_pool(node_types, pattern_node_types, principle_node_type, principle_group)
+            node_to_group, node_to_roles, role_to_candidates = propagate_groups_from_seed_nodes(candidates, pattern_links, forward_map, reverse_map, pattern_name, principle_group)
 
-        print("[INFO] Applying structural constraints...")
-        node_to_group, node_to_roles, role_to_candidates = propagate_groups_from_seed_nodes(candidates, pattern_links, forward_map, reverse_map, pattern_name, principle_group)
+            grouped_candidates = build_grouped_candidates(node_to_group, node_to_roles, pattern_nodes)
+            ng_nodes = {}
+            ng_pattern_blocks = {}
 
-        grouped_candidates = build_grouped_candidates(node_to_group, node_to_roles, pattern_nodes)
-        #print(grouped_candidates)
-        ng_nodes = {}
-        ng_pattern_blocks = {}
+            group_to_starts = {}
+            group_to_ends = {}
 
-        group_to_starts = {}
-        group_to_ends = {}
+            pattern_type = pattern_data.get("pattern_type")
+        
+        patterns[pattern_name] = {}
+        if pattern_type == "surgical":
+            pattern_trigger_lines = get_surgical_data(pattern_name, pattern_data, grouped_candidates, forward_map, links_detailed)
+            patterns[pattern_name]["surgical"] = pattern_trigger_lines
 
-        for group_id, role_to_nodes in grouped_candidates.items():
-            matched_nodes = set(chain.from_iterable(role_to_nodes.values()))
-            starts, ends, contained = find_external_connections(forward_map, reverse_map, matched_nodes, node_to_roles)
+        elif pattern_type == "dead_ends":
+            if dead_ends:
+                patterns[pattern_name]["dead_ends"] = list(dead_ends)
 
-            group_data = {
-                "start": (starts),
-                "end": (ends),
-                "contained": (contained)
+        else:
+            for group_id, role_to_nodes in grouped_candidates.items():
+                matched_nodes = set(chain.from_iterable(role_to_nodes.values()))
+                starts, ends, contained = find_external_connections(forward_map, reverse_map, matched_nodes, node_to_roles)
+
+                group_data = {
+                    "start": (starts),
+                    "end": (ends),
+                    "contained": (contained)
+                }
+
+                ng_nodes[group_id] = group_data
+                group_to_starts[group_id] = starts
+                group_to_ends[group_id] = ends
+
+            ng_pattern_blocks = build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_to_ends, pattern_links, graph_links, links_detailed, principle_group)
+
+            combined_output = {
+                "ng_nodes": ng_nodes,
+                "ng_pattern_blocks": ng_pattern_blocks
             }
-
-            ng_nodes[group_id] = group_data
-
-            group_to_starts[group_id] = starts
-            group_to_ends[group_id] = ends
-
-        ng_pattern_blocks = build_ng_pattern_blocks_by_group(grouped_candidates, group_to_starts, group_to_ends, pattern_links, graph_links, links_detailed, principle_group)
-
-        combined_output = {
-            "ng_nodes": ng_nodes,
-            "ng_pattern_blocks": ng_pattern_blocks
-        }
-
-        patterns[pattern_name] = combined_output
-
+            patterns[pattern_name] = combined_output
+    print()
     export_to_json_pseudonode(ng_blocks_out, patterns)
 
 # === Example Usage ===
@@ -601,10 +865,11 @@ if __name__ == "__main__":
     try:
         json_data_path = sys.argv[1] #-- Uses Stage3's output.
         output_path = sys.argv[2]
-        pattern_data_path = sys.argv[3]
+        pattern_data_file_path = sys.argv[3]
 
     except:
-        ng_blocks_out = r"F:\test\nodesequence_externalfile_test\node_sequence_CHAR_Hair.json"
-        json_data_path = r"F:\test\new_pattern\stage_3_tmp_CHAR_Skin_Body.json"
-        pattern_data_path = r"F:\Python_Scripts\Template_Generator\node_sequencer\shorthand_conversion_test_output.json"
-    run(json_data_path, ng_blocks_out, pattern_data_path)
+        ng_blocks_out = "stage_3_tmp_CHAR_Skin_Head_v3_node_tracer.json"
+        json_data_path = "stage_3_tmp_CHAR_Skin_Head_v3.json"
+        pattern_data_file_path = "pattern_mapping.json"
+
+    run(json_data_path, ng_blocks_out, pattern_data_file_path)

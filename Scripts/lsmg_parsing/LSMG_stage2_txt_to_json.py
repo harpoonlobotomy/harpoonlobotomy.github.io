@@ -1,13 +1,9 @@
 ## use stage-1 parsed txt from LSMG and rebuild JSON output to include internal connections.
-### now includes far more d1p2 attributes, removed separate isColor, retained Location.
 
 import re
 import json
 import sys
 import html
-
-#input_path = "F:\Python_Scripts\LSMG_scripts\BG3_ParsedMaterials\json\Characters\CHAR_Fur.txt"
-#output_path = "F:\Test\Test_Parse_CHAR_Fur_d121_test_2.json"
 
 def parse_attr(tag_line):
     return dict(re.findall(r'(\w+:\w+|\w+)="([^"]+)"', tag_line))
@@ -71,9 +67,6 @@ def parse_blocks(blocks):
                     node_id = attrs.get("z:Id")
                     full_type = attrs.get("i:type", "")
                     node_type = full_type.split(":")[-1] if ":" in full_type else full_type
-                    #if node_id == "704":
-                        #print(f"Checking if node description found for {node_id}: {line}")
-
 
                 elif "<Name" in line and "z:Id" in line and node_name is None:
                     node_name = re.sub(r"<.*?>", "", line).strip()
@@ -90,15 +83,12 @@ def parse_blocks(blocks):
 
                 # Catch internal connectors (flat tags like <d2p1:m_OutputXYZ z:Ref="..." />)
                 elif re.match(r"<d2p1:m_(Input|Output)[^ >]*", line):
-                    #print(f"Checking line: {line.strip()}")
                     tag_match = re.match(r"<d2p1:(m_(Input|Output)[^ >]*)", line)
                     if tag_match:
                         socket_name = tag_match.group(1)  # e.g., m_InputUV
-                #        print(f"  Socket tag: {socket_name}")
                         attrs = parse_attr(line)
                         connector_id = attrs.get("z:Id") or attrs.get("z:Ref")
                         conn_type = "z:Id" if "z:Id" in attrs else "z:Ref"
-                #        print(f"  ID: {connector_id}, Conn_Type: {conn_type}")
 
                         internal_connectors.append({
                             "ID": connector_id,
@@ -108,7 +98,6 @@ def parse_blocks(blocks):
                     else:
                         print("tag_match failed")
 
-#d2p1_attr to be caught here:
                 # Catch internal attributes like <d2p1:Max>1</d2p1:Max>
                 elif re.match(r"<d2p1:", line) and not re.match(r"<d2p1:m_(Input|Output)[^ >]*", line.strip()):
                     #print(f"Checking line: {line.strip()}")
@@ -118,7 +107,6 @@ def parse_blocks(blocks):
                             attr = d2p1_match.group(1)  # e.g., Max
                             content = d2p1_match.group(2)
                             d2p1_attr[attr] = content
-                        #    print(f"  Attribute: {d2p1_attr}")
                             node["d2p1_attr"] = d2p1_attr
 
                     elif re.match(r"<d2p1:(\w+)(\s[^>]*)?>(.*?)</d2p1:\1>", line):
@@ -127,13 +115,10 @@ def parse_blocks(blocks):
                             attr = d2p1_match.group(1)  # e.g., Max
                             content = html.unescape(d2p1_match.group(3))
                             d2p1_attr[attr] = content
-                        #    print(f"  Attribute: {d2p1_attr}")
                             node["d2p1_attr"] = d2p1_attr
 
                 if "<NodeDescription" in line:
-                    #print(f"Node description found for {node_id}: {line}")
                     node_label = re.sub(r"<.*?>", "", line).strip()
-
 
             if node_id:
                 if node_id not in nodes:
@@ -156,11 +141,9 @@ def parse_blocks(blocks):
                         nodes[node_id]["Node_Description"] = node_label
 
                 else:
-                    # Update only if missing
                     if node_name and not nodes[node_id].get("Node_Name"):
                         nodes[node_id]["Node_Name"] = node_name
 
-                    # Merge internal connectors
                     if internal_connectors:
                         if "Internal_Connectors" not in nodes[node_id]:
                             nodes[node_id]["Internal_Connectors"] = internal_connectors
@@ -172,7 +155,6 @@ def parse_blocks(blocks):
                 else:
                     nodes[node_id]["d2p1_Attributes"].update(d2p1_attr)
 
-                    # Deduplicate internal connectors
                     seen = set()
                     deduped = []
                     for conn in nodes[node_id]["Internal_Connectors"]:
@@ -283,8 +265,8 @@ def parse_blocks(blocks):
         elif block_type == "NodeConnection":
             enum_value = None
             target_socket_id = None
-            component_mask_node_id = None  # store the z:Id of the ComponentMaskNode if we find one
-            component_channel_used = None
+            component_mask_node_id = None  # store the z:Id of the ComponentMaskNode if found.
+            component_channels_used = None
             alt_conn_name = None
             component_channels_used = set()
 
@@ -314,7 +296,6 @@ def parse_blocks(blocks):
                     if alt_match:
                         alt_conn_name = alt_match.group(1)  # e.g. 'm_YConnector'
                         target_socket_id = alt_match.group(2)
-
 
             # Patch connector info
                 if target_socket_id:
@@ -378,8 +359,6 @@ def patch_missing_connector_names(parsed):
     """
     nodes = parsed["Nodes"]
     connections = parsed["Connections"]
-    nodeconnectors = parsed["NodeConnectors"]
-    nodeconnection = parsed["NodeConnection"]
 
     # Build map of Socket_Id  name from connections
     socket_name_map = {}
@@ -400,7 +379,6 @@ def patch_missing_connector_names(parsed):
                 group = node.get(io_key, {})
                 conns = group.get("Connectors", [])
                 for conn in conns:
-                    Conn_name_2 = conn.get("Conn_name_2")
                     if not conn.get("Conn_Name") and conn.get("Socket_Id") in socket_name_map:
                         conn["Conn_Name"] = socket_name_map[conn["Socket_Id"]]
                     elif conn.get("Conn_name_2") and not conn.get("Conn_Name") in socket_name_map:
@@ -408,7 +386,6 @@ def patch_missing_connector_names(parsed):
 
 
 #remove socket names from connections, but keep it in the node/socket section.
-
     for conn in connections.values():
         conn.pop("From_Socket_Name", None)
         conn.pop("To_Socket_Name", None)

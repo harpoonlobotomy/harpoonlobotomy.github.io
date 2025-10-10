@@ -1,6 +1,3 @@
-## Generates template from JSON file - will produce the JSON file from LSMG automatically if not found. Supports Patterns and nodegroup generation.
-# Recursive nodegroups not yet implemented, but most other things are, including the addition of template-level images into image texture nodegroups.
-
 # Written for Blender vers 4.3
 # - harpoonlobotomy
 
@@ -15,30 +12,44 @@ import re
 from datetime import datetime
 from pprint import pprint
 import sqlite3
+from mathutils import Vector
 
-counts = Counter()
+global csv_output_dict
+
+tempgen_version = "1.4.9"
+
+csv_output_dict = {
+    "tempgen_version": tempgen_version
+}
+csv_notes = "Github Versoin"
+
+localpath = r"D:\Git_Repos\harpoonlobotomy.github.io\Scripts\BG3_Material_+_Template_Generator"
 ## F:\test\wrapper_script_test_output_changing_parser1\stage_5_tmp_CHAR_Skin_Body.json
 
-delete_nodes = False
-node_id_labels = False ######### Change this back to have parameters again
+remove_existing_nodegroups = False
+node_id_labels = False ## Useful for debugging but breaks many params that rely on labels.
 recreate_nodegroups = True
-## need a better version of this - currently, it either always rebuilds, or never does. which isn't idea. A PowerNode_vector can be reused;
-#  -- but a texture node shouldn't be.(Unless it's shared.)
+frame_with_id = False ## just a frame with id, name behind nodes. Not error related.
+no_frames = True ## for error-type frames; does not override 'frame with id' if that is true.
 
-track_nodes = []#"1588", "1965"]
-track_sockets = []
 # === CONFIG===
-#MAIN_JSON_PATH = r"F:\test\wrapper_script_test_fixing_node_id\stage_5_tmp_CHAR_BASE_VT.json"
-#MAIN_JSON_PATH = r"F:\test\wrapper_script_test_fixing_node_id\stage_5_tmp_CHAR_Skin_Body.json"
+NODEGROUP_JSON_PATH = localpath + "\\nodegroup_blueprints.json"
+print(f"Nodegroup json path: {NODEGROUP_JSON_PATH}")
+SQLITE_PATH = r"F:\BG3 Extract PAKs\Asset Management Core\Master_Asset_Database.db"
+csv_path = r"F:\Python_Scripts\tempgen_runtime_logs.csv"
+
+track_nodes = []#"LinearInterpolateNode_1768_0_1", "RemapNode_vector_455_0_1", "RemapNode_vector"]#, "blood_dirt_bruises_sweat_4ch"]#"1588", "1965"]  No reason it can't be types instead, right?
+track_sockets = []#"Vector_Result_0_1", "Result_X_1_1", "X_B_0_1", "Y_B_1_1"]
 
 node_instance_map = {}  # key: node_id (int), value: actual Blender node instance
 global_socket_map = {} # global_socket_map[node_id][socket_id] = socket
 texture_nodegroups = set()
 texture_data = {}
+used_connectors = set()
+created_groups = {}
+temp_nodes = set()
 
-NODEGROUP_JSON_PATH = r"F:\Python_Scripts\Template_Generator\nodegroup_blueprints.json"
-#NODEGROUP_JSON_PATH = r"F:\Python_Scripts\Stash_working_tempgen\frame_exported_nodegroups_6.json"
-SQLITE_PATH = r"F:\BG3 Extract PAKs\Asset Management Core\Master_Asset_Database.db"
+counts = Counter()
 
 COLOR_NAME_TO_TAG = {
     "none": "NONE",
@@ -52,7 +63,6 @@ COLOR_NAME_TO_TAG = {
     "purple": "VECTOR",
 }
 
-# Define which groups are active --------------  debug_print(["node_setup", "summary"], "Node info...") <- square brackets to put the print in multiple groups.
 DEBUG_GROUPS = {
     "native_nodes": False,
     "nodegroup_creation": False,
@@ -66,23 +76,24 @@ DEBUG_GROUPS = {
     "pattern": False,
     "sets_creation": False,
     "setup": True,
-    "track_nodes": False,
+    "track_nodes": True,
     "UV_maps": False,
     "shell_nodegroups": False,
-    "W_redirect": True
+    "W_redirect": False,
+    "internal_nodegroup_creation": False,
+    "ng_block_setup": False
 }
 
-used_connectors = set()
-temp_nodes = set()
-created_groups = {}
-
 special_template_keys = ["Hair", "Fur", "Feathers"]
+
 template_data = {
-    "template_path": "Public/Shared/Assets/Materials/Effects/Model/VFX_Model_AlphaTest_BASE_CINE_WINGS_TwoSided_WAlpha_FX_01.lsf",
+    "template_path": r"Public/Shared/Assets/Materials/Effects/Model/VFX_Model_AlphaTest_BASE_CINE_WINGS_TwoSided_WAlpha_FX_01.lsf",
     "template_name": "VFX_Model_AlphaTest_Base_Cine_Wings",
     "force_new_template": False,
     "force_new_template_file": False,
+    "start_at_val": 1,
     "disable_patterns": False,
+    "suppress_dead_nodes": False,
     "recreate_nodegroups": False
 }
 
@@ -95,133 +106,216 @@ def debug_print(groups, *args, **kwargs): #             ---------- debug_print("
 def get_template_name(template_data):
 
     global recreate_nodegroups
+    global suppress_dead_nodes
 
-    template_base_path = "D:\Steam\steamapps\common\Baldurs Gate 3\Data\Editor\Mods"  # where it is on your harddrive
-    output_folder = r"F:\test\new_pattern"
+    template_base_path = r"D:\Steam\steamapps\common\Baldurs Gate 3\Data\Editor\Mods"
+    output_folder = r"C:\Users\Gabriel\Documents\utilities\lsmg_output\unicode_errors"
 
     template_name = template_data.get("template_name", "DefaultName")
     force_new_template = template_data.get("force_new_template", False)
     force_new_template_file = template_data.get("force_new_template_file", False)
+    start_at = template_data.get("start_at_val", 1)
     recreate_nodegroups = template_data.get("recreate_nodegroups", False)
     disable_patterns = template_data.get("disable_patterns", False)
-
+    suppress_dead_nodes = template_data.get("suppress_dead_nodes", False)
     sourcefile = template_data.get("template_path", "DefaultName")
-
-    db_path = str(sourcefile)  #path from SourceFile
-
-    #debug_print("setup", f"Template name: {template_name}")
-    #debug_print("setup", f"Force new template: {force_new_template}")
-    #debug_print("setup", f"Force new template file: {force_new_template_file}")
-    #debug_print("setup", f"Recreate nodegroups: {recreate_nodegroups}")
+    db_path = str(sourcefile)
 
     if "/" in db_path:
         if db_path:
             db_path = db_path.translate(str.maketrans("", "", "()',"))
             db_path = db_path.replace("lsf", "lsmg")
 
-            #debug_print("setup", f"Sourcefile: {sourcefile}")
-            #debug_print("setup", f"db_path after cleanup: {db_path}")
-
             _, split_path = db_path.split("/", 1)
-            #print(split_path)
             template_path = os.path.join(template_base_path, split_path)
             template_path = template_path.replace("/", "\\")
             template_name = os.path.basename(template_path)
             template_name = template_name.replace(".lsmg", "")
 
-            #debug_print("setup", f"db_path: {db_path} // template name: {template_name} // template_path = {template_path}")
             debug_print("setup",f"template_name: {template_name} // force_new_template: {force_new_template} // force_new_template_file: {force_new_template_file} // disable_patterns: {disable_patterns} // recreate_nodegroups: {recreate_nodegroups}")
             output_filename = "stage_5_tmp_" + template_name + ".json"
-            #print(f"Output filename = `{output_filename}`")
             final_file_path = os.path.join(output_folder, output_filename)
-            #debug_print("setup", f"Template path: {final_file_path}")
-            print(f"Final file path to be used: `{final_file_path}`")
+
+    csv_output_dict.update({
+        "output_folder": output_folder,
+        "template_name": template_name,
+        "template_path": split_path,
+        "force_new_template": force_new_template,
+        "force_new_template_file": force_new_template_file,
+        "start-at": start_at,
+        "recreate_nodegroups": recreate_nodegroups,
+        "disable_patterns": disable_patterns,
+        "node_id_labels":node_id_labels,
+        "suppress_dead_nodes": suppress_dead_nodes})
+    
     if template_name:
-        #if os.path.exists(final_file_path):
-            #debug_print("setup", f"File already exists; not sure if force_new_template_file is true yet.")
-
-        #if force_new_template_file is not True:
-            #debug_print("setup", f"Force new template file is not True. If file exists was also true, the next message should be `File already exists`.")
-
         if os.path.exists(final_file_path) and force_new_template_file is not True:
-            debug_print("setup", f"Not creating new template file; file already exists:")
-            debug_print("setup", final_file_path)
+            debug_print("setup", f"Not creating new template file; it already exists: ")
+            debug_print("setup", f"  -  {final_file_path}")
             return template_name, final_file_path
-
         else:
-            debug_print("setup", f"Creating new template file.")
-            import subprocess
-
+            debug_print("setup", f"Creating new template file: {final_file_path}.")
+            wrapper = localpath + "//LSMG_5Stage_Wrapper.py"
             if disable_patterns:
-                print("disable patterns is True, proceeding with template generation accordingly.")
+                print("Patterns are disabled, proceeding with template generation accordingly. \n")
                 cmd = [
-                    "python",
-                    r"F:\Python_Scripts\Template_Generator\CURRENT\LSMG_5Stage_Wrapper_NG_Blocks_vers.py",
-                    template_path,
-                    "--named-temp",
+                    "python", wrapper, template_path, "--named-temp",
                     "--temp-dir", output_folder,
-                    "--start-at", "1", # :::::: CHANGE THIS BACK TO ONE. ONLY AT 4 FOR PATTERN TESTING.
+                    "--start-at", str(start_at),
                     "--disable_patterns", "True"
                 ]
-
             else:
-                print("disable patterns is not True, proceeding with template generation accordingly.")
+                print("Patterns are enabled, proceeding with template generation accordingly. \n")
                 cmd = [
-                    "python",
-                    r"F:\Python_Scripts\Template_Generator\CURRENT\LSMG_5Stage_Wrapper_NG_Blocks_vers.py",
-                    template_path,
-                    "--named-temp",
+                    "python", wrapper, template_path, "--named-temp",
                     "--temp-dir", output_folder,
-                    "--start-at", "1" # :::::: CHANGE THIS BACK TO ONE. ONLY AT 4 FOR PATTERN TESTING.
+                    "--start-at", str(start_at)
                 ]
 
+            import subprocess
             result = subprocess.run(cmd, capture_output=True, text=True)
 
-            # This is everything the script printed to stdout
             debug_print("setup", f"{result.stdout}")
 
             output_filename = "stage_5_tmp_" + template_name + ".json"
-            #print(output_filename)
             final_file_path = os.path.join(output_folder, output_filename)
-            #print(final_file_path)
             if os.path.exists(final_file_path):
-                debug_print("setup", "Template file generated.")
+                debug_print("setup", "                   [[Template file generated.]]")
             else:
                 print(f"Failed to generate file for {template_name}.")
+                return None, None
+
     else:
-        print("Could not find template files.")
+        print("Could not find template files No template name given; returning early.")
+        return None, None
 
     return template_name, final_file_path
 
-def clear_all_ng_from_file(): # === delete all nodegroups - remove when testing is done ===
-    if delete_nodes == True:
+def clear_all_ng_from_file(): # === delete all nodegroups - toggle in config
+    if remove_existing_nodegroups == True:
+        count = 0
         for node_group in list(bpy.data.node_groups):  # Make a copy of the list to avoid modifying the list while iterating
             bpy.data.node_groups.remove(node_group)
-        print("cleared all nodegroups from file")
-        debug_print("other", "Cleared existing nodegroups from file.")
+            count += 1
+        print(f"Cleared all {count} nodegroups from file")
+        debug_print("other", f"Cleared {count} existing nodegroups from file.")
 
 def normalize_name(name):
     if not name:
         return ""
     return name.lower().replace(" ", "").removeprefix("mat")
 
-def set_reroute_type(node_instance, node_tree, node_type):
-    reroute = node_instance
+def add_frame_with_id(loc, node_id, node_name, node_tree):
+    
+    if add_frame_with_id:
+        label = str(node_id) + "_" + str(node_name)
+        main_size = 180
+        frame = node_tree.nodes.new("NodeFrame")
+        frame.location = Vector(loc)
+        frame.width = main_size
+        frame.height = main_size
+        frame.label = label
+        frame.use_custom_color = True
+        frame.color = (0.224, 0.412, 0.453) # make it a range of colours maybe. Not sure how to pick. Will think about it.
 
-    if node_type == "PassthroughNode_color":
-#        #print(f"Reroute is color type {node_type}")
+def retest_connections_from_connection_list(connections_list, node_tree, global_socket_map):
+ 
+    actual_link_exists = False
+    socket_to_node = {
+        socket_id: node_id
+        for node_id, sockets in global_socket_map.items()
+        for socket_id in sockets
+    }
+
+    for conn in connections_list:
+        from_sid = conn["from_socket"]
+        to_sid = conn["to_socket"]
+        from_nid = socket_to_node.get(from_sid)
+        to_nid = socket_to_node.get(to_sid)
+        #print("From sid, to sid, from nid, to nid: ", from_sid, to_sid, from_nid, to_nid)
+        try:
+            from_socket = global_socket_map[from_nid].get(from_sid)
+            to_socket = global_socket_map[to_nid].get(to_sid)
+
+            actual_link_exists = any(
+                l.from_socket == from_socket and l.to_socket == to_socket
+                for l in node_tree.links
+            )
+        except Exception as e:
+            debug_print("links", f"No link: {e}")
+            debug_print("links", f"fromnid, fromsid, from socket, tonid, tosid, tosocket : ", from_nid, from_sid, from_socket, to_nid, to_sid, to_socket)
+            debug_print("links", "-----------------------------------------")
+            actual_link_exists = False
+            continue
+
+        if not actual_link_exists:
+            if not no_frames:
+                node = node_instance_map.get(from_nid)
+                node_name = node.name
+                loc_1 = node.location
+                node = node_instance_map.get(to_nid)
+                loc_2 = node.location
+                if loc_1 and loc_2:
+                    loc = (loc_1 + loc_2) / 2
+                else:
+                    loc = loc_1   
+                node_id = from_nid + "_" + to_nid
+                add_frame_with_id(loc, node_id, node_name, node_tree)
+
+def add_frame(issue, node_id, socket_id, socket_inout, link, error, connections_list, node_tree, global_socket_map):
+    
+    if no_frames:
         return
-    elif node_type == "PassthroughNode_vector":
-#        #print(f"Reroute is vector type {node_type}")
-        vector_node = node_tree.nodes.new("ShaderNodeCombineXYZ")
-        temp_nodes.add(vector_node)
-        node_tree.links.new(vector_node.outputs[0], reroute.inputs[0])
+    key_list = []
+    value_list = []
 
-    else:  # PassthroughNode (assumed float)
-        value_node = node_tree.nodes.new("ShaderNodeValue")
-#        #print(f"Reroute is scalar type {node_type}")
-        temp_nodes.add(value_node)
-        node_tree.links.new(value_node.outputs[0], reroute.inputs[0])
+    label_map = {
+        "issue": issue,
+        "node_id": node_id,
+        "socket_id": socket_id,
+        "socket_inout": socket_inout,
+        "link": link,
+        "error": error
+    }
+
+    for name, value in label_map.items():
+        if not value:
+            pass
+        else:
+            key_list.append(name)
+            key_label = str(key_list)
+            value_list.append(value)
+            value_label = str(value_list)
+
+    def make_frame(label, node, node_tree, main_size):
+        loc = node.location
+        frame = node_tree.nodes.new("NodeFrame")
+        frame.width = main_size
+        frame.height = main_size
+        a = main_size/2
+        b = main_size/5 * -1
+        offset = Vector((b, a))
+        frame.location = loc + offset
+        frame.label = label
+        frame.use_custom_color = True
+        frame.color = (0.224043, 0.412141, 0.453039)
+
+    if node_id:
+        node = node_instance_map.get(node_id)
+        mapped_node = global_socket_map.get(node_id)
+
+        if socket_id:
+            socket = mapped_node.get(socket_id)
+            if socket:
+                if socket.is_linked:
+                    print#("Socket is linked: ", socket.is_linked)
+            else:
+                if node:
+                    make_frame(value_label, node, node_tree, 250)
+                    make_frame(key_label, node, node_tree, 180)
+                else:
+                    for k, v in mapped_node.items():
+                        print("k, v in mapped node items: socket ID but no socket: k, v, type(k), type(v):  ", k, v, type(k), type(v))
 
 def map_native_connectors(node_type, node_id, node_instance, connectors_json, node_tree, connections_list):
     mapping = {}
@@ -235,23 +329,28 @@ def map_native_connectors(node_type, node_id, node_instance, connectors_json, no
 
     from_id = [conn.get("from_socket") for conn in connections_list]
     to_id = [conn.get("to_socket") for conn in connections_list]
+    if node_id in track_nodes:
+        print(".------------------------------")
+        print("Node_type in native mapping: ", node_type)
 
     for conn in connectors_json:
         socket_id = conn.get("Socket_Id")
 
         if socket_id in from_id:
-    #        #print(f"From_Socket == Socket_Id: {socket_id}")
+            if socket_id in track_sockets:
+                print(f"From_Socket == Socket_Id: {socket_id}")
             used_connectors.add(socket_id)
         elif socket_id in to_id:
-    #        #print(f"To_Socket == Socket_Id: {socket_id}")
+            if socket_id in track_sockets:
+                print(f"To_Socket == Socket_Id: {socket_id}")
             used_connectors.add(socket_id)
 
     try:
         for conn in connectors_json:
-            real_sockets = []
             socket_id = conn.get("Socket_Id")
+
             if socket_id not in used_connectors:
-        #        #print(f"Socket ID {socket_id} not used")
+                debug_print("sockets", f"Socket ID {socket_id} not used")
                 continue
 
             is_input = socket_id in to_id
@@ -282,28 +381,30 @@ def map_native_connectors(node_type, node_id, node_instance, connectors_json, no
             else:
                 if "Combine" in node_type and conn_2 == "Value4":
                     debug_print("4ch_requirements", f"Socket {conn_2}/{socket_id} is {node_type} - ignore.")
-### # NOTE: Add the autocheck for alpha input options
-                else:
-                    print(f"[Warning] Missing index for connector: {conn}")
-            socket_id = conn.get("Socket_Id")
+
+            if socket is None:
+                written_name = conn.get("Conn_Name")
+                print(f"No socket obj found yet. Conn Name: {written_name}")
+                for sock in relevant_sockets:
+                    if sock.name == written_name:
+                        print("Sock name matches written name. Matching: ", sock.name, written_name, socket_id)
+                        socket = sock
+                    elif len(relevant_sockets) == 1:
+                        socket = sock
+                    
             if socket_id is None:
                 print(f"[Warning] Connector missing Socket_Id: {conn}")
-                #continue
             mapping[socket_id] = socket
 
     except Exception as e:
-        print(f"[ERROR] map_connections failed for node {node_id}: {e}")
+        print(f"[ERROR] map_native_connections failed for node {node_id}: {e}")
         import traceback
         traceback.print_exc()
     return mapping
 
-def map_connections(connectors_json, sockets_internal, node_id, node_instance, blender_sockets, node_type, connections_list, used_connectors, nodes_json):
+def map_ng_connections(connectors_json, sockets_internal, node_id, node_instance, blender_sockets, node_type, connections_list, used_connectors, template_file_nodes):
     mapping = {}
     node_id = node_id
-
-    is_pattern = False
-    if node_type in node_id:
-        is_pattern = True
 
     valid_input_sockets = {s.name for s in node_instance.inputs}
     valid_output_sockets = {s.name for s in node_instance.outputs}
@@ -315,12 +416,9 @@ def map_connections(connectors_json, sockets_internal, node_id, node_instance, b
     from_id = [conn.get("from_socket") for conn in connections_list]
     to_id = [conn.get("to_socket") for conn in connections_list]
 
-    from_pattern_sockets = []
-    to_pattern_sockets = []
-
     pattern_socket_ids = set()
 
-    for node_id, node_data in nodes_json.items():
+    for node_id, node_data in template_file_nodes.items():
         if node_data.get("Is_Pattern"):
             outputs = node_data.get("m_Outputs", {})
             connectors = outputs.get("Connectors", [])
@@ -332,29 +430,30 @@ def map_connections(connectors_json, sockets_internal, node_id, node_instance, b
             connectors = inputs.get("Connectors", [])
             for conn in connectors:
                 socket_id = conn.get("Socket_Id")
-                #print(f"{socket_id}")
                 if socket_id is not None:
                     pattern_socket_ids.add(str(socket_id))
-                    #print(f"Assigned from_pattern_sockets:, {pattern_socket_ids}")
 
     for conn in connectors_json:
-        key = None
         socket_id = conn.get("Socket_Id")
         if socket_id in track_sockets:
-             print(conn)
+             print("Socket ID is in track_sockets: ", conn)
+        if node_id in track_nodes:
+            print("Conn for tracked nodes: ", conn)
         if socket_id in from_id or socket_id in to_id:
             used_connectors.add(socket_id)
-            if socket_id in track_sockets:
+            if socket_id in track_sockets or node_id in track_nodes:
                  print(conn)
         if socket_id in pattern_socket_ids:
             used_connectors.add(socket_id)
-            if socket_id in track_sockets:
+            if socket_id in track_sockets or node_id in track_nodes:
                  print(conn)
+
 ## ----------- Now actually start matching sockets -------------
     try:
         for conn in connectors_json:
             socket_id = conn.get("Socket_Id")
             if socket_id not in used_connectors:
+                debug_print("sockets", "Socket ID not in used connectors: on next line.")
                 continue
 
             is_input = socket_id in to_id
@@ -367,23 +466,20 @@ def map_connections(connectors_json, sockets_internal, node_id, node_instance, b
                 relevant_sockets = output_sockets
                 valid_sockets = valid_output_sockets
             else:
+                print("Socket is neither input or output: ", socket_id)
                 continue
 
-            key = None
             socket_id = conn.get("Socket_Id")
-            if socket_id in track_sockets:
+            if socket_id in track_sockets or node_id in track_nodes:
                  print(f"For conn in connectors json // track sockets: {conn}")
             if socket_id in pattern_socket_ids:
                 conn_name = f"{conn.get('Conn_name_2') or ''}/{conn.get('Conn_Name') or ''}"
                 conn_2 = conn.get("Conn_Name")
             else:
-                conn_name = conn.get("Conn_Name") #----------------------------------Add the above back in
+                conn_name = conn.get("Conn_Name")
                 conn_2 = conn.get("Conn_name_2")
 
-            int_out = None
-            int_in = None
-            only_sock = None
-            socket = None
+            int_out = int_in = socket = None
 
             for ic in sockets_internal:
                 if ic.get("ID") == socket_id:
@@ -400,18 +496,17 @@ def map_connections(connectors_json, sockets_internal, node_id, node_instance, b
                 for sock in relevant_sockets:
                     if sock.name in (conn_name, conn_2, int_out, int_in):
                         socket = sock
-                        if socket_id in track_sockets:
-                            print(f"socket found in relevant_sockets for {conn_name}//{conn_2}/{int_out}/{int_in}: {relevant_sockets}")
-
+                        if socket_id in track_sockets or node_id in track_nodes:
+                            print(f"Tracked socket found in relevant_sockets for {conn_name}//{conn_2}/{int_out}/{int_in}: {relevant_sockets}")
                         break
 
             elif conn_name:
-                for sock in blender_sockets:
+                for sock in blender_sockets:          
+                    if socket_id in track_sockets:
+                        print(f"socket `{sock}` found in relevant_sockets for {conn_name}//{conn_2}/{int_out}/{int_in}: {relevant_sockets}")
                     if normalize_name(sock.name) == normalize_name(conn_name):
                         socket = sock
                         break
-                    #elif socket_id in track_sockets:
-                #        #print(f"socket found in relevant_sockets for {conn_name}//{conn_2}/{int_out}/{int_in}: {relevant_sockets}")
                     elif len(blender_sockets) == 1:
                         socket = sock
                         if socket_id in track_sockets:
@@ -423,7 +518,6 @@ def map_connections(connectors_json, sockets_internal, node_id, node_instance, b
                             print(f"Elif conn name in sock name:: Conn name: {conn_name} // sockets: {sock}")
 
             else:
-                print(f"Unused or missing socket for: {socket_id} - not present on this node, {node_id}. Trying... :")
                 if len(valid_sockets) == 1:
                     for sock in relevant_sockets:
                         socket = sock
@@ -431,44 +525,47 @@ def map_connections(connectors_json, sockets_internal, node_id, node_instance, b
                         print(f"only one socket available for {conn_name}: {valid_sockets}")
 
             if socket_id is None:
+                print("Socket ID is None for node_id ", node_id, valid_sockets)
                 debug_print(["sockets", "errors"], f"[Warning] Connector missing Socket_Id: {conn}")
 
             if socket != None:
                 mapping[socket_id] = socket
+            
+            else:
+                print(f"Failed to find sockets for nodegroup {node_instance.name}, conn: ", conn)
 
     except Exception as e:
-        print(f"[ERROR] map_connections failed for node {node_id}: {e}")
+        print(f"[ERROR] map_ng_connections failed for node {node_id}: {e}")
         import traceback
         traceback.print_exc()
     return mapping
 
-def map_socket_ids_to_blender_sockets(node_data, node_instance, nodegroup_json_data, connections_list, node_tree, nodes_json):
-    #print("top of map socket ids")
+def map_socket_ids_to_blender_sockets(node_data, node_instance, connections_list, node_tree, template_file_nodes):
     node_id = node_data["Node_Id"]
     node_type = node_data["Node_Type"]
-    from_sock = [conn.get("from_socket") for conn in connections_list]
-    to_sock = [conn.get("from_socket") for conn in connections_list]
     inputs_internal = [ic for ic in node_data.get("Internal_Connectors", []) if ic.get("Socket", "").startswith("m_Input")]
     outputs_internal = [ic for ic in node_data.get("Internal_Connectors", []) if ic.get("Socket", "").startswith("m_Output")]
 
     if node_id in track_nodes:
         print(f"Inside map_socket_ids_to_blender_sockets // node data:       {node_data}")
-
     is_nodeblock = "ng_block" in node_data
     is_native = "Blender_type" in node_data
-    #print("About to go to map connectors")
+
     if is_native and not is_nodeblock:
         inputs = map_native_connectors(node_type, node_id, node_instance, node_data.get("m_Inputs", {}).get("Connectors", []), node_tree, connections_list)
         outputs = map_native_connectors(node_type, node_id, node_instance, node_data.get("m_Outputs", {}).get("Connectors", []), node_tree, connections_list)
     else:
-        inputs = map_connections(node_data.get("m_Inputs", {}).get("Connectors", []), inputs_internal, node_id, node_instance, node_instance.inputs, node_type, connections_list, used_connectors, nodes_json)
-        outputs = map_connections(node_data.get("m_Outputs", {}).get("Connectors", []), outputs_internal, node_id, node_instance, node_instance.outputs, node_type, connections_list, used_connectors, nodes_json)
+        inputs = map_ng_connections(node_data.get("m_Inputs", {}).get("Connectors", []), inputs_internal, node_id, node_instance, node_instance.inputs, node_type, connections_list, used_connectors, template_file_nodes)
+        outputs = map_ng_connections(node_data.get("m_Outputs", {}).get("Connectors", []), outputs_internal, node_id, node_instance, node_instance.outputs, node_type, connections_list, used_connectors, template_file_nodes)
 
     if node_id in track_nodes:
-        print(f"{node_id} has just left 'map connections'. Inputs and Outputs follow:")
-        pprint(f"Input count: {len(inputs)}")
-        pprint(f"Output count: {len(outputs)}")
-
+        print(f"{node_id} has just left 'map connections'. Inputs and Outputs follow. Nodetype: ", node_type)
+        print(f"Input count: {len(inputs)}")
+        print(f"Output count: {len(outputs)}")
+        for sock in inputs:
+            print(f"Input sock: {sock}")
+        for sock in outputs:
+            print(f"Output sock: {sock}")
 
     if node_id not in global_socket_map:
         global_socket_map[node_id] = {}
@@ -477,30 +574,30 @@ def map_socket_ids_to_blender_sockets(node_data, node_instance, nodegroup_json_d
         global_socket_map[node_id][socket_id] = socket
     for socket_id, socket in outputs.items():
         global_socket_map[node_id][socket_id] = socket
-    existing_entry = global_socket_map.get(node_id)
+
+    if node_type in track_nodes:
+        print("Mapping done for node_type: ", node_type)
 
     return global_socket_map
 
-def create_shell_nodegroup(group_name, nodes_json): #----   Is just a hollow placeholder if node not found in native or nodegroup documents
-#                                              ---- Should have the required number of sockets; seems to now.
+def create_shell_nodegroup(group_name, template_node_data): #----   Is just a hollow placeholder if node not found in native or nodegroup documents
 
     typename = None
     nodename = None
-    for entry in nodes_json:
+    for entry in template_node_data:
         debug_print("shell_nodegroups", entry)
         if entry == "Node_Type":
-            node_type = "Test"
+            node_type = template_node_data.get("Node_Type")
             if node_type != "":
-                if node_id_labels is True:
+                if node_id_labels:
                     typename = group_name + "_" + node_type
                 else:
                     typename = node_type
 
-    for entry in nodes_json:
         if entry == "Node_Name":
-            node_name = nodes_json.get("Node_Name")
+            node_name = template_node_data.get("Node_Name")
             if node_name != "":
-                if node_id_labels is True:
+                if node_id_labels:
                     nodename = "[" + group_name + "]" + node_name
                 else:
                     nodename = node_name
@@ -510,9 +607,6 @@ def create_shell_nodegroup(group_name, nodes_json): #----   Is just a hollow pla
     else:
         if typename:
             group_name = typename
-
-    outputs = nodes_json.get("m_Outputs", {})
-    inputs = nodes_json.get("m_Inputs", {})
 
     # Create new nodetreeree
     nodegroup = bpy.data.node_groups.new(group_name, 'ShaderNodeTree')
@@ -527,8 +621,7 @@ def create_shell_nodegroup(group_name, nodes_json): #----   Is just a hollow pla
     group_output.location = (350, 0)
     group_output.label = "Group Output"
 
-    debug_print("shell_nodegroups", f"Have generated the basid nodetree for {group_name}")
-    # Helper: clear existing sockets
+    debug_print("shell_nodegroups", f"Have generated the basic shell nodetree for {group_name}")
     def clear_interface_sockets(in_out: str):
         for item in list(nodegroup.interface.items_tree):
             if item.in_out == in_out:
@@ -538,7 +631,7 @@ def create_shell_nodegroup(group_name, nodes_json): #----   Is just a hollow pla
     clear_interface_sockets('OUTPUT')
 
     # Add interface INPUT sockets
-    for conn in nodes_json.get("m_Inputs", {}).get("Connectors", []):
+    for conn in template_node_data.get("m_Inputs", {}).get("Connectors", []):
         sock_name = conn.get("Conn_Name") or conn.get("Conn_name_2") or "Input"
         if sock_name and sock_name not in nodegroup.interface.items_tree:
             nodegroup.interface.new_socket(
@@ -549,7 +642,7 @@ def create_shell_nodegroup(group_name, nodes_json): #----   Is just a hollow pla
 
 
     # Add interface OUTPUT sockets
-    for conn in nodes_json.get("m_Outputs", {}).get("Connectors", []):
+    for conn in template_node_data.get("m_Outputs", {}).get("Connectors", []):
         sock_name = conn.get("Conn_Name") or conn.get("Conn_name_2") or "Output"
         if sock_name and sock_name not in nodegroup.interface.items_tree:
             nodegroup.interface.new_socket(
@@ -562,37 +655,38 @@ def create_shell_nodegroup(group_name, nodes_json): #----   Is just a hollow pla
     group_out = next((n for n in nodegroup.nodes if n.type == "GROUP_OUTPUT"), None)
 
 
-    #print(f"Reroute is scalar type {node_type}")
     nodegroup.links.new(group_in.outputs[0], group_out.inputs[0])
-    #print(f"Did I link inside a shell nodegroup? Nodegroup: {nodegroup}")
 
     return nodegroup
 
-def get_node_sets(nodes_json, nodegroup_json_data):
+def get_node_sets(template_file_nodes):
     blendernative_entries = []
+    test_for_internal_entries = []
     nodegroup_entries = []
     ng_block_node_entries = []
     pattern_entries = []
-    ng_block = []
     optional_keys = [
         "Node_Type", "Blender_type", "Data_Type", "Blend_Type", "Node_Name",
         "Blender_Operation", "d2p1_Attributes", "Location", "Autohide", "Is_NodeGroup",
         "ng_block", "ng_block_role", "ng_block_state", "Parameter", "Is_Pattern"]
 
-    for node_id, node_data in nodes_json.items():
+    for node_id, node_data in template_file_nodes.items():
         node_entry = {"node_id": node_id}
         for key in optional_keys:
             if key in node_data:
                 node_entry[key] = node_data[key]
 
+        if suppress_dead_nodes:
+            if "dead_end_node" in node_data or "node_to_skip" in node_data:
+                continue
+        if "Is_NodeGroup" in node_data:
+            test_for_internal_entries.append(node_entry)
         if "ng_block" in node_data:
             ng_block_node_entries.append(node_entry)
             debug_print(["ng_block_setup", "sets_creation"], f"NG block component found: {node_id}")
-            #print(f"NG block component found: {node_id}")
         elif "Is_Pattern" in node_data:
             debug_print(["pattern", "sets_creation"], f":::::::::::{node_id} found by the pattern")
             pattern_entries.append(node_entry)
-            #nodegroup_entries.append(node_entry)
         elif "Is_NodeGroup" in node_data:
             nodegroup_entries.append(node_entry)
             debug_print(["nodegroup_setup", "sets_creation"], f"Nodegroup found: {node_id}: is_nodegroup in data.")
@@ -600,27 +694,45 @@ def get_node_sets(nodes_json, nodegroup_json_data):
             blendernative_entries.append(node_entry)
             debug_print(["native_nodes", "sets_creation"], f"Native node found: {node_id}")
         else:
-            nodegroup_entries.append(node_entry) ##=== make a new one inside here.
+            nodegroup_entries.append(node_entry)
             debug_print(["nodegroup_setup", "sets_creation"], f"Not nodegroup or native: {node_id}. Shell nodegroup will be created.")
 
-    return blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries
+    return blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries, test_for_internal_entries
 
-def get_correct_native_nodes(blendernative_entries, node_tree, nodes_json, nodegroup_json_data, connections_list):
 
+def set_reroute_type(node_instance, node_tree, node_type):
+    reroute = node_instance
+
+    if node_type == "PassthroughNode_color":
+        rgb_node = node_tree.nodes.new("ShaderNodeRGB")
+        temp_nodes.add(rgb_node)
+        node_tree.links.new(rgb_node.outputs[0], reroute.inputs[0])
+        return
+    elif node_type == "PassthroughNode_vector":
+        vector_node = node_tree.nodes.new("ShaderNodeCombineXYZ")
+        temp_nodes.add(vector_node)
+        node_tree.links.new(vector_node.outputs[0], reroute.inputs[0])
+        return
+    else:
+        value_node = node_tree.nodes.new("ShaderNodeValue")
+        temp_nodes.add(value_node)
+        node_tree.links.new(value_node.outputs[0], reroute.inputs[0])
+
+def get_correct_native_nodes(blendernative_entries, node_tree, template_file_nodes, nodegroup_json_data, connections_list):
+
+    native_number = len(blendernative_entries)
     for entry in blendernative_entries:
         node = None
         debug_print("native_nodes", f"Starting new node:")
         node_id = entry.get("node_id")
         node_name = entry.get("Node_Name")
-        node_type = entry.get("Node_Type")
-        blender_type = entry.get("Blender_type")             # ------- print(f"{}")
+        blender_type = entry.get("Blender_type")
         autohide = entry.get("Autohide")
         op = entry.get("Blender_Operation")
         datatype = entry.get("Data_Type")
         blendtype = entry.get("Blend_Type")
         loc_raw = entry.get("Location", {})
         param_name = entry.get("d2p1_Attributes", {}).get("ParameterName")
-
 
         x = loc_raw.get("x", 0.0)
         y = loc_raw.get("y", 0.0)
@@ -634,6 +746,9 @@ def get_correct_native_nodes(blendernative_entries, node_tree, nodes_json, nodeg
             node = node_tree.nodes.new(blender_type)
             node_instance_map[node_id] = node
             node.location = loc
+
+            if frame_with_id:
+                add_frame_with_id(loc, node_id, node_name, node_tree)
 
             if op and hasattr(node, "operation"):
                 valid_ops = [item.identifier for item in node.bl_rna.properties["operation"].enum_items]
@@ -650,11 +765,10 @@ def get_correct_native_nodes(blendernative_entries, node_tree, nodes_json, nodeg
                 if blendtype in blends:
                     node.blend_type = blendtype
 
-            node_data = nodes_json[node_id]
-            map_socket_ids_to_blender_sockets(node_data, node, nodegroup_json_data, connections_list, node_tree, nodes_json)
+            node_data = template_file_nodes[node_id]
+            map_socket_ids_to_blender_sockets(node_data, node, connections_list, node_tree, template_file_nodes)
 
         except Exception as e:
-            #print(f"native node failure for {node_id}")
             debug_print(["native_nodes", "errors"], f"[Warning] Could not create node '{blender_type}': {e}")
 
         if param_name is not None:
@@ -671,66 +785,13 @@ def get_correct_native_nodes(blendernative_entries, node_tree, nodes_json, nodeg
         if autohide:
             node.hide = True
 
-        val = float(1)
-        valvec = (1, 1, 1)
-        if blendtype and hasattr(node, "blend_type"):
-            for sock in node.inputs:  # sock is each input socket
-                if sock.identifier == "Factor_Float":  # or sock.identifier if you prefer
-                    sock.default_value = val
-                elif sock.identifier == "Factor_Vector":
-                    sock.default_value = valvec
-
-        if blender_type == "ShaderNodeValue":
-            x_str = entry.get("d2p1_Attributes", {}).get("X")
-            if x_str is not None:
-                try:
-                    val = float(x_str)
-                    node.outputs[0].default_value = val
-                    #print(f"[Set] ShaderNodeValue {node_id} value set to {val}")
-                except ValueError:
-                    debug_print(["native_nodes", "errors"], f"Warning: X value '{x_str}' is not a valid number.")
-
-                except Exception as e:
-                    debug_print(["native_nodes", "errors"], f"[Error] Failed to set ShaderNodeValue {node_id} value: {e}")
-
-        if blender_type == "ShaderNodeRGB":
-            try:
-                x_str = entry.get("d2p1_Attributes", {}).get("X")
-                y_str = entry.get("d2p1_Attributes", {}).get("Y")
-                z_str = entry.get("d2p1_Attributes", {}).get("Z")
-
-                x = float(x_str)
-                y = float(y_str)
-                z = float(z_str)
-
-                node.outputs[0].default_value = (x, y, z, 1.0)
-
-            except Exception:
-                debug_print(["native_nodes", "errors"], f"[Error] Failed to set ShaderNodeRGB {node_id} value: {e}")
-
-        if blender_type == "ShaderNodeCombineXYZ":
-            try:
-                x_str = entry.get("d2p1_Attributes", {}).get("X")
-                y_str = entry.get("d2p1_Attributes", {}).get("Y")
-                z_str = entry.get("d2p1_Attributes", {}).get("Z")
-
-                if x_str:
-                    x = float(x_str)
-                    node.inputs[0].default_value = x
-                if y_str:
-                    y = float(y_str)
-                    node.inputs[1].default_value = y
-                if z_str:
-                    z = float(z_str)
-                    node.inputs[3].default_value = z
-
-
-            except Exception:
-                debug_print(["native_nodes", "errors"], f"[Error] Failed to set ShaderNodeCombineXYZ {node_id} value: {e}")
+        add_values_to_all(node, node_name, blender_type, "native", entry)
 
         debug_print("native_nodes", f"[NodeCreated] node_id: {node_id} → Blender node name: {node.name}, label: {node.label}, location: {node.location}")
+    debug_print("native_nodes", "Leaving get_correct_native_nodes")
+    return native_number
 
-def check_sockets_against_expected(test_group, ng_data, node_type):
+def check_sockets_against_expected(test_group, ng_data, node_type, created_groups):
 
     debug_print(["nodegroup_creation", "sockets"], "Pretending to check sockets. Not actually doing anything, though...")
     #Proxy function.
@@ -738,7 +799,235 @@ def check_sockets_against_expected(test_group, ng_data, node_type):
     #If same, True. Else, False.
     return test_group, True
 
-def set_up_nodegroups(nodegroup_entries, node_tree, nodes_json, nodegroup_json_data, connections_list, template_name):
+
+def add_values_to_all(node, node_name, node_type, category, data):
+    #category = 'internal', 'native', 'nodegroup'
+    exclusions = ['GroupName', 'Parameter', 'ParameterName', 'Location']
+
+    if category == "internal":
+        sockets = data.get("default_values", {})
+    elif category == "native":
+        sockets = data.get("d2p1_Attributes", {})
+        if node_type == "ShaderNodeRGB":
+            try:
+                x_str = sockets.get("X")
+                y_str = sockets.get("Y")
+                z_str = sockets.get("Z")
+                x = float(x_str)
+                y = float(y_str)
+                z = float(z_str)
+                node.outputs[0].default_value = (x, y, z, 1.0)
+
+            except Exception as e:
+                debug_print(["native_nodes", "errors"], f"[Error] Failed to set ShaderNodeRGB {node_name} value x {x}, y {y}, z {z}: {e}")
+        
+        if node_name == "Negate":
+            for sock in node.inputs:
+                if sock.identifier == "Value_001":
+                    sock.default_value = float(-1)            
+ 
+        blendtype = data.get("Blend_Type")
+        if blendtype:
+            for sock in node.inputs:
+                one_val = float(1)
+                one_valvec = (1, 1, 1)
+                try:
+                    if sock.identifier == "Factor_Float":
+                        sock.default_value = one_val
+                    elif sock.identifier == "Factor_Vector":
+                        sock.default_value = one_valvec
+                except Exception as e:
+                    print(f"Failed to set factor for {node_name} {socket.name}, {socket.identifier}")
+            
+    for sock_name, val in sockets.items():
+        if sock_name not in exclusions:
+            if node_type == "ShaderNodeValue":
+                if val:
+                    try:
+                        val = float(val)
+                        node.outputs[0].default_value = val
+                        debug_print(["nodegroup_creation", "default_values"], f"[Set] ShaderNodeValue {node_name} value set to {val}")
+                    except ValueError:
+                        debug_print(["native_nodes", "errors"], f"Warning: default value '{val}' is not a valid number.")
+                        print(f"Warning: default value '{val}' is not a valid number.")
+
+
+            else:
+                if "smoothstep" in node_name.lower():
+                    if sock_name == "Maximum":
+                        sock_name = "To Max"
+                    if sock_name == "Minimum":
+                        sock_name = "To Min"
+                socket = find_socket_by_identifier_or_name(node, sock_name, is_input=True)
+
+                if socket and not socket.is_linked and hasattr(socket, "default_value") and not socket.is_unavailable and node.type != "REROUTE":
+                    try:
+                        if type(val) == str:
+                            val = float(val)
+                        if type(val) == list:
+                            a = val[0]
+                            b = val[1]
+                            c = val[2]
+                            if len(val) == 3:
+                                val = Vector((float(a), float(b), float(c)))
+                            elif len(val) == 4:
+                                d = val[3]
+                                val = Vector((float(a), float(b), float(c), float(d)))
+                        socket.default_value = val
+                    except Exception as e:
+                        print(f"[WARN] Failed to set default on {node.name}.{socket.identifier}: {e}")
+
+def internal_node_data(node_def, node, name_to_node, name):
+
+    node_name = node_def.get("name")
+    node_type = node_def.get("type")
+    location = node_def.get("location", [0, 0])
+    operation = node_def.get("operation", None)
+    blend_type = node_def.get("blend_type", None)
+    data_type = node_def.get("data_type", None)
+    label = node_def.get("label")
+    param_t_f = node_def.get("param_true_false")
+    guid = node_def.get("texture_guid")
+    reroute_type = node_def.get("reroute_type")
+    autohide = node_def.get("autohide")
+
+    if node_name == "":
+        node_name = node_type
+
+    node.name = node_name
+
+    if autohide:
+        node.hide = True
+
+    if node.type == "REROUTE":
+        if not reroute_type:
+            reroute_type = "NodeSocketFloat"
+        node.socket_idname = reroute_type
+
+    node.location = location
+
+    if operation and hasattr(node, "operation"):
+        valid_ops = [item.identifier for item in node.bl_rna.properties["operation"].enum_items]
+        if operation in valid_ops:
+            node.operation = operation
+
+    if blend_type and hasattr(node, "blend_type"):
+        blends = [item.identifier for item in node.bl_rna.properties["blend_type"].enum_items]
+        if blend_type in blends:
+            node.blend_type = blend_type
+
+    if data_type and hasattr(node, "data_type"):
+        datas = [item.identifier for item in node.bl_rna.properties["data_type"].enum_items]
+        if data_type in datas:
+            node.data_type = data_type
+
+    name_to_node[node_name] = node
+
+    add_values_to_all(node, node_name, node_type, "internal", node_def)
+
+    if "ShaderNodeTexImage" in node_type:
+        if " - " in name:
+            _, imagename = name.split(" - ", 1)
+            node.label = imagename
+
+            if param_t_f is False:
+                node.label = imagename + guid
+
+    if label:
+        node.label = label
+
+    return node
+
+def socket_and_link_assignment(ng_data, name_to_node, ng):
+
+    group_input = name_to_node["GroupInput"]
+    group_output = name_to_node["GroupOutput"]
+
+    inferred_socket_types = {}  # name: bl_idname
+
+    for link in ng_data.get("links", []):
+        if len(link) != 4:
+            print("[WARNING]  Link does not contain 4 elements: ", link)
+            continue
+        from_node, from_sock, to_node, to_sock = link
+        # Infer input socket type (GroupInput)
+        if from_node == "GroupInput" and to_node in name_to_node:
+            target_node = name_to_node[to_node]
+            target_socket = find_socket_by_identifier_or_name(target_node, to_sock, is_input=True)
+            if target_socket:
+                inferred_socket_types[from_sock] = target_socket.bl_idname
+        # Infer output socket type (GroupOutput)
+        if to_node == "GroupOutput" and from_node in name_to_node:
+            source_node = name_to_node[from_node]
+            source_socket = find_socket_by_identifier_or_name(source_node, from_sock, is_input=False)
+            if source_socket:
+                inferred_socket_types[to_sock] = source_socket.bl_idname  #### change these bits to use the socket in the file directly.
+
+    # === Interface socket creation ===
+    socket_map = {}
+    for direction, in_out, group_node in [
+        ("inputs", "INPUT", group_input),
+        ("outputs", "OUTPUT", group_output),
+    ]:
+        socket_defs = ng_data.get("sockets", {}).get(direction, {})
+        for sock_data in socket_defs.values():
+            sock_name = sock_data.get("socket_name")
+            socket_type = sock_data.get("socket_type")
+            if socket_type and socket_type != "None" and socket_type is not None:
+                sock_type = socket_type
+
+            else:
+                if sock_name == "NodeSocketFloatFactor":
+                    sock_type = "NodeSocketFloat"
+                else:
+                    sock_type = inferred_socket_types.get(sock_name, 'NodeSocketFloat')
+
+            if sock_type == "NodeSocketFloatFactor":
+                sock_type = "NodeSocketFloat"
+
+            if not sock_type:
+                sock_type = "NodeSocketFloat"
+
+            try:
+                ng.interface.new_socket(name=sock_name, in_out=in_out, socket_type=sock_type)
+                socket_map[sock_name] = (in_out, group_node)
+            except Exception as e:
+                print(f"Failed to create sockets on nodegroup, socket `{sock_name}`, in_out `{in_out}`, socket type `{sock_type}`")
+    # === Create links ===
+    for link in ng_data.get("links", []):
+        if len(link) != 4:
+            continue
+
+        from_node_name, from_sock_id, to_node_name, to_sock_id = link
+
+        from_node = name_to_node.get(from_node_name)
+        to_node = name_to_node.get(to_node_name)
+
+        if not from_node or not to_node:
+            print(f"[Warning] Missing node in link: {link}; from_node = {from_node}, to_node = {to_node}")
+            continue
+
+        from_socket = find_socket_by_identifier_or_name(from_node, from_sock_id, is_input=False)
+        to_socket = find_socket_by_identifier_or_name(to_node, to_sock_id, is_input=True)
+
+        if not from_socket or not to_socket:
+            if not from_socket:
+                print("[Warning] No from_socket inside nodegroup for", link)
+            else:
+                print("[Warning] No to_socket inside nodegroup for ", link)
+        try:
+            ng.links.new(from_socket, to_socket)
+        except Exception as e:
+            print(f"[Warning] Failed to create link inside nodegroup: {link}: {e}")
+
+
+def set_up_nodegroups(nodegroup_entries, node_tree, template_file_nodes, nodegroup_json_data, connections_list, template_name, created_groups):
+
+    nodegroup_number = len(nodegroup_entries)
+    shortnames = {}
+    for nodename in created_groups:
+        shortname = nodename.split(".")[0]
+        shortnames[shortname] = nodename
 
     for entry in nodegroup_entries:
         node = None
@@ -746,31 +1035,27 @@ def set_up_nodegroups(nodegroup_entries, node_tree, nodes_json, nodegroup_json_d
         node_name = entry.get("Node_Name")
         node_type = entry.get("Node_Type")
         autohide = entry.get("autohide")
-        is_pattern = entry.get("is_pattern")
+        is_pattern = entry.get("Is_Pattern")
         loc_raw = entry.get("Location", {})
         is_native = entry.get("Is_Native")
 
-        param_name = entry.get("d2p1_Attributes", {}).get("ParameterName")
-        param_true_false = entry.get("d2p1_Attributes", {}).get("Parameter")
-        texture_guid = entry.get("d2p1_Attributes", {}).get("TextureGUID")
-        #print(texture_guid)
+        if node_type in track_nodes:
+            print("TRACKED NODETYPE: Starting nodegroup setup: node id/node_name/node_type/loc_raw",  node_id, node_name, node_type, loc_raw)
 
         if "ShadowPassSwitchNode" in node_type and any(key in template_name for key in special_template_keys):
-            print("Found a ShadowPassSwitchNode.")
             new_type = "ShadowPassSwitchNode_fine"
-            print(f"Changed its type: {new_type}") ## now I need to update its nodegroup entries entry,
+            print(f"Found a ShadowPassSwitchNode; changed its type: {new_type}")
             node_type = new_type
 
         if is_pattern:
-            debug_print("pattern", f"::::::::::: {node_id}/{node_name} is pattern")
+            debug_print("pattern", f"Pattern found: {node_id}/{node_name} is pattern")
         if is_native:
             debug_print("native_nodes", f"This node, {node_id}, node_type has the native node flag.")
-        #debug_print("nodegroup_setup", f"Starting new nodegroup entry: {node_id} {node_type}")
+        debug_print("nodegroup_setup", f"Starting new nodegroup entry: {node_id} {node_type}")
         if node_name in node_id:
             if node_name == "":
                 is_nodegroup = entry.get("Is_NodeGroup")
             else:
-                #is_nodegroup = True
                 debug_print("pattern", f"node_name is in node_id: {node_name} / {node_id}")
                 is_pattern = True
                 is_nodegroup = True
@@ -779,17 +1064,14 @@ def set_up_nodegroups(nodegroup_entries, node_tree, nodes_json, nodegroup_json_d
             is_nodegroup = entry.get("Is_NodeGroup")
 
         if node_id in track_nodes:
-            debug_print("track_nodes", entry)
+            debug_print("track_nodes in set_up_nodegroups", entry)
 
-        if node_name == "":
-            node_name = node_type
-        #print(node_id, node_name, is_pattern)
-        if node_name in node_id and not "":
+        if node_name in node_id and node_name != "":
             loc = loc_raw
-
         elif is_pattern:
             loc = loc_raw
-        elif node_name == "VT_Layers_4ch": ## placeholder - doesn't work if I use is_pattern for some reason.
+            debug_print("pattern", "is_pattern loc: ", loc)
+        elif node_name == "VT_Layers_4ch": ## TEST THIS AGAIN. ## placeholder - doesn't work if I use is_pattern for some reason. # I fixed this once...
             loc = loc_raw
         else:
             loc_raw = entry.get("Location", {})
@@ -800,49 +1082,48 @@ def set_up_nodegroups(nodegroup_entries, node_tree, nodes_json, nodegroup_json_d
             y = y*-1
             loc = (x, y)
 
-        #print(loc)
-        if node_type == "":
-            #print(f"No node type found for {node_id}.")
-            if node_name != "":
-                #print(f"But it has a name: {node_name}.")
-                node_type = node_name
+        if node_name == "":
+            node_name = node_type
 
-                #print(f"So now it's node_type is {node_name}.")
+        if frame_with_id:
+            add_frame_with_id(loc, node_id, node_name, node_tree)
+
+        if node_type == "":
+            if node_name != "":
+                node_type = node_name
             else:
                 node_type = "Node_Type_Missing"
                 node_name = "Node_Name_Missing"
-                print("Missing node, no number, no name.")
+                print(f"Missing node; no number, no name. {entry}")
 
         try:
-            #print(node_type)
-            if "Texture2DNode" in node_type:
+            if "Texture2DNode" in node_type or "ColorRampTextureNode" in node_type:
                 node_name = node_name
-                #print(node_name)
-
             else:
                 node_name = node_type
 
             if is_nodegroup is None or is_nodegroup is False:
-#                for nodegroup_type in nodegroup_json_data.get(node_type, {}):
                 if node_name == nodegroup_json_data.get(node_type):
-                #if nodegroup_type == node_name:
                     debug_print("nodegroup_setup", f"Nodegroup entry found for {node_name}")
                     is_nodegroup = True
                     node_type = node_name
 
-            if is_nodegroup is None or is_nodegroup is False:
-                node_group = create_shell_nodegroup(node_id, nodes_json[node_id])
+            if is_nodegroup is None or is_nodegroup is False and node_name not in created_groups:
+                node_group = create_shell_nodegroup(node_id, template_file_nodes[node_id])
                 debug_print("nodegroup_setup", f"Created shell nodegroup: {node_group}")
                 created_groups[node_name] = node_group
             else:
                 ng_data = nodegroup_json_data.get(node_type)
-
                 if ng_data:
                     if node_id in track_nodes:
                         debug_print("track_nodes", f"Sending {node_name} / {node_id} to create nodegroup.")
 
-                    if node_name in created_groups:
-                        node_group = created_groups[node_name]
+                    short_name = created_groups.get(node_name)
+                    if short_name:
+                            if node_id in track_nodes:
+                                print(f"Tracked node {node_id} found for test group. Name, test_group:", node_name, test_group)
+                            node_group = short_name
+
                     else:
                         if recreate_nodegroups or "Texture2D" in node_type or "VirtualTextureNode" in node_name:  #<-- automatically recreate texture and VT nodegroups
                             if node_name == "":
@@ -850,58 +1131,58 @@ def set_up_nodegroups(nodegroup_entries, node_tree, nodes_json, nodegroup_json_d
 
                             if recreate_nodegroups:
                                 debug_print("nodegroup_setup", f"Recreate nodegroups is on. Creating all nodegroups fresh.")
-                            node_group = create_nodegroup_from_ng_data(node_name, node_type, ng_data, entry.get("node_id"), connections_list)
+                            
+                            if node_name in track_nodes or node_id in track_nodes:
+                                print(f"About to start creating nodegroup {node_name}. Created groups(keys) at this point: {created_groups.keys()}")
+                            node_group = create_nodegroup_from_ng_data(node_name, node_type, ng_data, entry.get("node_id"), nodegroup_json_data, created_groups)
                             created_groups[node_name] = node_group
 
-                            if "Texture2D" in node_type:
+                            if "Texture2D" in node_type or "ColorRampTextureNode" in node_type:
                                 debug_print("nodegroup_setup", f"Found texture nodegroup; adding to texture_data.")
-                                texture_data[node_group] = entry # <---- Add them for image adding later.
+                                texture_data[node_group] = entry
                                 texture_nodegroups.add(node_group)
                         else:
-                            test_group = next((ng for ng in bpy.data.node_groups if ng.name == node_name), None)
+                            test_group = next((ng for ng in bpy.data.node_groups if ng.name == node_type), None)
                             if test_group:
-                                check = check_sockets_against_expected(test_group, ng_data, node_type)
+                                check = check_sockets_against_expected(test_group, ng_data, node_type, created_groups)
                                 if check:
+                                    created_groups[node_name] = test_group
                                     node_group = test_group
-                                    created_groups[node_name] = node_group
                                     debug_print("nodegroup_setup", f"Found node group: {node_group.name}. Using.")
                             else:
-                                node_group = create_nodegroup_from_ng_data(node_name, node_type, ng_data, entry.get("node_id"), connections_list)
+                                print("Creating nodegroup fresh from Else: ", node_type)
+                                node_group = create_nodegroup_from_ng_data(node_name, node_type, ng_data, entry.get("node_id"), nodegroup_json_data, created_groups)
                                 created_groups[node_name] = node_group
                 else:
-                    node_group = create_shell_nodegroup(node_id, nodes_json[node_id])
+                    node_group = create_shell_nodegroup(node_id, template_file_nodes[node_id])
                     created_groups[node_name] = node_group
             debug_print("nodegroup_setup", f"About to make {entry} an instanced nodegroup")
+
             node = node_tree.nodes.new("ShaderNodeGroup")
             node.node_tree = node_group
-            #if ng_data:
-             #   autohide = ng_data.get("autohide", False)#  <-- haven't tested this is yet.
             if autohide:
                 node.hide = True
-            #node.color_tag = color_tag
-            #print(f" Location for {node_id} is {loc}")
             node.location = loc
             node.name = f"[{node_id}][{node_type}]"
             node.label = f"[{node_id}][{node_type}]"
-            node_instance_map[node_id] = node  # Track for later linking etc.
-            #debug_print(["nodegroup_setup", "error"], f"Sending nodegroup {node_type} to get socket data...")
-            node_data = nodes_json[node_id]
+            node_instance_map[node_id] = node
+            node_data = template_file_nodes[node_id]
             if node_id in track_nodes:
-                print#(f"{node_id}'s data, just before map socket ids to blender sockets: {node_data}")
+                print(f"{node_id}'s data, just before map socket ids to blender sockets: {node_data}")
 
-            #print(f"About to send node {node_id} for socket mapping...")
-            global_socket_map = map_socket_ids_to_blender_sockets(node_data, node, nodegroup_json_data, connections_list, node_tree, nodes_json)
-            #debug_print("nodegroup_setup", f"Recorded nodegroup {node_id} to socket map")
+            map_socket_ids_to_blender_sockets(node_data, node, connections_list, node_tree, template_file_nodes)
+            debug_print("nodegroup_setup", f"Recorded nodegroup {node_id} to socket map")
 
         except Exception as e:
-            print(f"nodegroup failure for {node_id}: {e}")
-            #debug_print(["nodegroup_setup", "errors"], f"[Exception] Failed to instance nodegroup for {node_id}/{node_type}: {e}")
+            debug_print(["nodegroup_setup", "errors"], f"[Exception] Failed to instance nodegroup for {node_id}/{node_type}: {e}")
             return
+    
+    return nodegroup_number
 
-def set_up_ng_blocks(ng_block_node_entries, nodes_json, nodegroup_json_data, connections_list, node_tree, pattern):
+def get_pattern_location(ng_block_node_entries):
 
     if not ng_block_node_entries:
-        return
+        return "No Data"
 
     from collections import defaultdict
     ng_groups = set()
@@ -910,27 +1191,18 @@ def set_up_ng_blocks(ng_block_node_entries, nodes_json, nodegroup_json_data, con
     counts = defaultdict(int)
 
     for entry in ng_block_node_entries:
-        node = None
-        node_id = entry.get("node_id")
-        #print(f"Node in ng_block_node_entries: {node_id}")
+
         loc_raw = entry.get("Location", {})
         x = loc_raw.get("x", 0.0) * -1
         y = loc_raw.get("y", 0.0) * -1
         ng_block = entry.get("ng_block")
-        ng_block_role = entry.get("ng_block_role")
-        ng_block_state = entry.get("ng_block_state")
-        is_pattern = entry.get("Is_Pattern")
 
-        #print(f"Node ID: {node_id} / node block: {ng_block} / location: {loc_raw}")
         if ng_block not in ng_groups:
             if ng_block == None:
                 print("ng_block is none")
             else:
                 ng_groups.add(ng_block)
-                #print(f"Added {ng_block} to ng_groups.")
 
-        #print(f"node_id: {node_id}.")
-#--- Location averaging
         position_sums[ng_block][0] += x
         position_sums[ng_block][1] += y
         counts[ng_block] += 1
@@ -938,13 +1210,13 @@ def set_up_ng_blocks(ng_block_node_entries, nodes_json, nodegroup_json_data, con
     avg_position = {}
 
     for ng_block, (sum_x, sum_y) in position_sums.items():
-        print(f"Getting location from the block for {ng_block}")
+        debug_print("pattern", f"Getting location from the block for {ng_block}")
         count = counts[ng_block]
         if count > 0:
             avg_position[ng_block] = (sum_x / count, sum_y / count)
             ng_group_data["Location"] = avg_position
         else:
-            print("Could not get average, using 0,0")
+            print("Could not get average location for pattern block, using 0,0")
             avg_position[ng_block] = (0.0, 0.0)
 
     return ng_group_data
@@ -967,15 +1239,27 @@ def add_default_values_to_ng(node_tree, node_map, nodegroup_entries, nodegroup_j
 
         if instance:
             if instance.inputs:
-                input_sockets = {s for s in instance.inputs}
                 for i, sock in enumerate(instance.inputs):
-                    #if node_id == "3255":
-                        #print(i, sock)
-                    for idx, value in nodegroup_json_data.get(node_type, {}).get("sockets", {}).get("input_values", {}).items():
-                        idx_int = int(idx)
-                        if idx_int == i:
-                            debug_print("default_values", f"Found socket index {i} in inputs values with {idx_int} // default value: {value}")#: {inputval}.")
-                            sock.default_value = value
+                    if sock.is_linked:
+                        continue
+                    for socket_data in nodegroup_json_data.get(node_type, {}).get("sockets", {}).get("inputs", {}).values():
+                        sock_name = socket_data.get("socket_name")
+                        if sock.name == sock_name:
+                            sock_type = socket_data.get("socket_type") ## use this
+                            val = socket_data.get("default_values")
+                            if val:
+                                if type(val) == list:
+                                    a = val[0]
+                                    b = val[1]
+                                    c = val[2]
+                                    if len(val) == 3:
+                                        val = Vector((float(a), float(b), float(c)))
+                                    elif len(val) == 4:
+                                        d = val[3]
+                                        val = Vector((float(a), float(b), float(c), float(d)))
+                                    sock.default_value = val
+                                else:
+                                    sock.default_value = float(val)
 
                     value = value_dict.get(sock.name)
                     if value:
@@ -983,44 +1267,83 @@ def add_default_values_to_ng(node_tree, node_map, nodegroup_entries, nodegroup_j
                             debug_print("default_values", f"Existing sock default value: {sock.default_value}")
                         sock.default_value = float(value)
                         debug_print("default_values", f"Found value ( {sock.default_value} ) for {sock.name} in the value_dict for node {node_id}/{node_type}")
-                        #print(sock, value)
-                    #params = entry.get("d2p1_Attributes", {})
-uv_maps_added = set()
 
-def exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entries, uv_maps_added):
+def exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entries, blendernative_entries):
 
+    uv_maps_added = set()
     to_socket_map = {conn["to_socket"]: conn for conn in connections_list}
 
     for node_id, node in node_instance_map.items():
+        if node.type != "GROUP":
+            if "_" in node_id:
+                debug_print("nodegroup_setup", "Node ID with underscore: ====================------------------> ", node_id)
+                for entry in blendernative_entries:
+                    debug_print("native_nodes", f"Starting new node:")
+                    temp_node_id = entry.get("node_id")
+                    if temp_node_id == node_id:
+                        default_vals = entry.get("d2p1_Attributes", {}).get("default_values")
+                        if default_vals:
+                            if len(default_vals) == 1:
+                                socket, val = next(iter(default_vals.items()))
+                                for i, sock in enumerate(node.inputs):
+                                    if sock.identifier == socket:
+                                        for i, value in enumerate(val):
+                                            if i == 0:
+                                                a = float(value)
+                                            if i == 1:
+                                                b = float(value)
+                                            if i == 2:
+                                                c = float(value)
+                                        val = a, b, c
+                                        sock.default_value = val
+
+        if node.type == "GROUP":
+            for sock in node.inputs:
+                if "_W" in sock.name:
+                    w_input_sock = sock
+                    primary_sock_name = sock.name.replace("_W", "")
+                    if primary_sock_name:
+                        for sock in node.inputs:
+                            if sock.name == primary_sock_name:
+                                print("Found primary socket for _w variant: ", primary_sock_name)
+                                primary_sock = sock
+                                if primary_sock.is_linked:
+                                    link = primary_sock.links[0]
+                                    primary_fromsock_name = link.from_socket.name
+                                    for sock in link.from_node.outputs:
+                                        if sock.name == str(primary_fromsock_name) + "_W":
+                                            w_output_sock = sock
+                                            if w_output_sock and not w_output_sock.is_linked:
+                                                node_tree.links.new(w_input_sock, w_output_sock)
+                    else:
+                        print("No primary socket name found to match with _W socket. Found sockets: ", list(node.inputs))
+
         for sock in node.inputs:
             if node in uv_maps_added:
                 break
             if sock.name == "UV":
-
                 for socket_id, socket in global_socket_map[node_id].items():
                     if node_id in uv_maps_added:
                         break
                     if sock == socket:
-                        #print(f"This socket {socket} has a connection in the global socket map.")
-                        #print(f"Socket {socket_id} is a UV input socket.")
                         conn = to_socket_map.get(socket_id)
                         if conn:
-                            #print(f"Socket id {socket_id} is a to socket already: {conn}.")
                             break
 
                     loc = node.location
-                    from mathutils import Vector
                     offset = Vector((-200.0, 0.0))
                     uv_map_loc = loc + offset
 
                     uv_node = node_tree.nodes.new(type="ShaderNodeUVMap")
-                    #uv_node.hide = True
+                    uv_node.hide = True
                     uv_node.location = uv_map_loc
                     uv_out = uv_node.outputs[0]
                     node_tree.links.new(uv_out, sock)
                     uv_maps_added.add(node_id)
 
-    for entry in nodegroup_entries:   ### maybe do this in reverse, from the linked socket? Find the linked socket id via the global map? Might be quicker on big nodetrees. ::
+    debug_print("UV_maps", f"Added {len(uv_maps_added)} UV Map nodes to the material.")
+
+    for entry in nodegroup_entries:
         entry_node_id = entry.get("node_id")
         nodetype = entry.get("Node_Type")
         nodename = entry.get("Node_Name")
@@ -1042,24 +1365,22 @@ def exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entr
                                 sock.default_value = VTiling
                             if uv_index != "0":
                                 idx = int(uv_index)
-                                if sock.is_linked: ## find the UV map attached to the UVNode
+                                if sock.is_linked:
                                     other_node = sock.links[0].from_node
                                     if other_node.type == "UVMAP":
-                                        #print(f"{node_id}")
-                                        print(f"Other node: {other_node}")
-                                        other_index = other_node.uv_map.index  ###---- is this even used? ::
-                                        print(f"Other node uv map index: {other_index}")
                                         obj = bpy.context.active_object
-                                        print("uv layers: {obj.data.uv_layers}")
+                                        debug_print("UV_maps", f"uv layers: {obj.data.uv_layers}")
                                         uv_map_names = [uv.name for uv in obj.data.uv_layers]
-                                        print(f"UV map names: {uv_map_names}")
+                                        debug_print("UV_maps", f"UV map names: {uv_map_names}")
                                         if uv_map_names:
-                                            other_node.uv_map = uv_map_names[idx] ## set it to the UV index given in the file
+                                            if len(obj.data.uv_layers) == 1: ## just exists so that if using an object that doesn't have the required maps, it defaults to 0 instead of erroring.
+                                                idx = 0
+                                                debug_print("UV_maps", "Only one UV map available: setting to UV Layer 0.")
+                                            other_node.uv_map = uv_map_names[idx]
 
-                    ##### do frame things here.
                             if uv_index:
                                 idx = int(uv_index)
-                                if sock.is_linked and sock.links[0].from_node.type == "UVMAP": ## find the UV map attached to the UVNode
+                                if sock.is_linked and sock.links[0].from_node.type == "UVMAP":
                                     other_node = sock.links[0].from_node
                                     debug_print("UV_maps", f"Adding frame to UV map with index {idx}")
                                     location = other_node.location
@@ -1069,7 +1390,6 @@ def exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entr
                                     offset = Vector((25.0, +40.0))
                                     frame.location = location + offset
                                     frame.label = "Index_" + str(idx)
-                                    color = (1.0, 0.0, 0.0)
                                     frame.use_custom_color = True
                                     frame.color = (0.424043, 0.212141, 0.253039)
                                     frame.label_size = 18
@@ -1078,102 +1398,47 @@ def exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entr
             mask_w_instance = node_instance_map.get(entry_node_id)
 
             if mask_w_instance is not None:
-                #print("Found node:", mask_w_instance.name)
                 for sock in mask_w_instance.inputs:
                     if sock.is_linked:
-                        link = sock.links[0]   # usually one link for inputs
-                        #print(link.from_node, link.from_socket)
+                        link = sock.links[0]
                         sockname = link.from_socket.name
 
-            #            if link.from_node.type == "REROUTE":
-            #                print("This ComponentMaskW has input from a Reroute node.")
-            #                test_node = link.from_node
-            #                reroute_counter = 0
-            #                def recursive_reroute_check(test_node, reroute_counter):
-            #                    reroute_found = False
-            #                    reroute_counter += 1
-            #                    print(f"Number of times the recursive check has run: {reroute_counter}")
-            #                    for sock in test_node.inputs:
-            #                        print("Socket in test node being checked.")
-            #                        if sock.is_linked:
-            #                            print("Socket in test node is linked.")
-            #                            link = sock.links[0]   # usually one link for inputs
-            #                            if link:
-            #                                print("Sock has link.")
-            #                            print(link.from_node, link.from_socket)
-            #                            if link.from_node.type == "REROUTE":
-            #                                print("Sock's from_node is also a reroute.")
-            #                                try:
-            #                                    return link.from_node.outputs, True
-            #                                except:
-            #                                    print("Recursion failed.")
-            #                            else:
-            #                                print("Sock's from_node is not a reroute. Returning.")
-            #                                return link.from_node.outputs, False
-            #                        else:
-            #                            print(f"The reroute inputting doesn't have a valid input connections of its own. Reroute node: {test_node}. Reroute jump failed for {mask_w_instance}")
-#
-            #                from_node, reroute_found = recursive_reroute_check(test_node, reroute_counter)
-            #                if reroute_found:
-            #                    from_node, reroute_found = recursive_reroute_check(test_node, reroute_counter)
-                        def resolve_non_reroute(link):
+                        def resolve_until_non_reroute(link):
                             """Follow reroutes backwards until a non-reroute node is found.
                             Returns (node, socket)."""
                             from_node = link.from_node
                             from_socket = link.from_socket
 
                             while from_node.type == "REROUTE":
-                                # A reroute has exactly 1 input and 1 output socket
                                 if not from_node.inputs[0].is_linked:
-                                    # no further links, bail
                                     return None, None
-                                # step backwards to the next link
                                 link = from_node.inputs[0].links[0]
                                 from_node = link.from_node
                                 from_socket = link.from_socket
 
                             return from_node, from_socket
 
-                        from_node, from_socket = resolve_non_reroute(link)
+                        from_node, from_socket = resolve_until_non_reroute(link)
+
                         if from_node is None:
                             print("Dead reroute chain, nothing found")
                         else:
                             debug_print("W_redirect", f"Resolved upstream node: {from_node.name}, socket: {from_socket.name}")
                             sockname = from_socket.name
                             for output_socket in from_node.outputs:
-                                #print(f"output socket found: {output_socket}.")
-                                if output_socket.name == sockname + "_Alpha":
-                                    debug_print("W_redirect", f"Found an output sock w alpha suffix: {output_socket.name}")
-                                    #print(output_socket.name)
-                                    try:
-                                        node_tree.links.new(output_socket, sock)
-                                    except Exception as e:
-                                        debug_print("W_redirect", f"Failed to connect with alpha variant socket because {e}")
-
-                                elif output_socket.name == "W":
-                                    debug_print("W_redirect", f"Found an output sock with a W socket: {output_socket.name}")
-                                    #print(output_socket.name)
-                                    try:
-                                        node_tree.links.new(output_socket, sock)
-                                    except Exception as e:
-                                        debug_print("W_redirect", f"Failed to connect with W socket because {e}")
-
-                                elif output_socket.name == sockname + "_W":
-                                        debug_print("W_redirect", f"Found an output sock with a W socket: {output_socket.name}")
-                                        #print(output_socket.name)
+                                sockname_options = ["_Alpha", "W", "_W", "A", "_A"]
+                                for option in sockname_options:
+                                    if output_socket.name == sockname + option:
+                                        debug_print("W_redirect", f"Found an output sock with the {option} suffix: {output_socket.name}")
                                         try:
                                             node_tree.links.new(output_socket, sock)
                                         except Exception as e:
-                                            debug_print("W_redirect", f"Failed to connect with W socket because {e}")
+                                            debug_print("W_redirect", f"Failed to connect with alpha variant socket because {e}")
             else:
                 debug_print("W_redirect", "not w_mask_node.")
-            #for node_id, node in node_instance_map.items():
-#node_instance_map = {}  # key: node_id (int), value: actual Blender node instance
-#global_socket_map = {} # global_socket_map[node_id][socket_id] = socket
 
-def generate_pattern_nodegroup(pattern_entries, ng_group_data, nodegroup_json_data):
-    from pprint import pprint
-    #pprint(ng_group_data)
+def generate_pattern_nodegroup(pattern_entries, ng_group_data):
+
     pattern_node_entries = []
     for entry in pattern_entries:
         id = entry["node_id"]
@@ -1184,7 +1449,6 @@ def generate_pattern_nodegroup(pattern_entries, ng_group_data, nodegroup_json_da
             "node_id": id,
             "Node_Name": type,
             "Node_Type": type,
-            #"Is_Nodegroup": True,
             "Location": location,
             "autohide": False,
             "is_pattern": True
@@ -1194,8 +1458,7 @@ def generate_pattern_nodegroup(pattern_entries, ng_group_data, nodegroup_json_da
 
 def log_missing_node(node_data):
 
-    log_path = "F:\Python_Scripts\Blender Scripts\missing_nodes_from_template_gen.json"
-    # Load existing data if file exists
+    log_path = os.path.join(localpath + "\\missing_nodes_from_template_gen.json")
     if os.path.exists(log_path):
         with open(log_path, "r") as f:
             try:
@@ -1205,13 +1468,11 @@ def log_missing_node(node_data):
     else:
         existing_data = []
 
-    # Check if Node_Type already exists in the list
     existing_types = {entry.get("Node_Type") for entry in existing_data}
     existing_ids = {entry.get("node_id") for entry in existing_data}
     should_log = False
     node_type = node_data.get("Node_Type")
     node_id = node_data.get("node_id")
-    #print(f"Node ID: {node_id}, node type: {node_type} being tested as empty.")
 
     if node_type == "":
         if node_id not in existing_ids:
@@ -1228,25 +1489,112 @@ def log_missing_node(node_data):
         with open(log_path, "w") as f:
             json.dump(existing_data, f, indent=2)
         print("Logged missing node:", node_data["Node_Type"])
-    #else:
-        #print("Node_Type already logged:", node_data["Node_Type"])
 
 def find_socket_by_identifier_or_name(node, identifier_or_name, is_input=True):
     sockets = node.inputs if is_input else node.outputs
     for s in sockets:
         if s.identifier == identifier_or_name or s.name == identifier_or_name:
             return s
-        #else:
-        #    debug_print("sockets", f"[WARN] Socket '{identifier_or_name}' not found on node '{node.name}' ({'input' if is_input else 'output'})")
     return None
+    
+def create_internal_nodegroup_from_ng_data(name, ng_data, nodegroup_json_data, created_groups):
 
-def create_nodegroup_from_ng_data(name, node_type, ng_data, node_id, connections_list):
+    try:
+        ng_name = name.replace('.', '_').replace(' ', '_')
 
-    #print("Start of nodegroup from ng data")
+        ng = bpy.data.node_groups.new(ng_name, 'ShaderNodeTree')
+
+        # === Color tag ===
+        colour_str = ng_data.get("colour", "") or ng_data.get("color", "")
+        if colour_str:
+            colour_key = colour_str.strip().lower()
+            try:
+                ng.color_tag = colour_str
+            except:
+                ng.color_tag = COLOR_NAME_TO_TAG.get(colour_key, "NONE")
+    
+        # === Custom props ===
+        autohide = ng_data.get("autohide", False)
+        ng["autohide"] = autohide
+        
+        # === Group input/output nodes ===
+        group_input = ng.nodes.new('NodeGroupInput')
+        group_output = ng.nodes.new('NodeGroupOutput')
+
+        # === Internal node creation ===
+        node_defs = ng_data.get("nodes", [])
+        name_to_node = {}
+        for node_def in node_defs:
+            node_name = node_def.get("name")
+            node_type = node_def.get("type")
+            #print(node_name, node_type)
+
+            if node_type == "ShaderNodeGroup":
+                shortname = node_name.split(".")[0]
+                try:                
+                    testnode = next((name for name in created_groups if name == shortname), None)
+                    if testnode:
+                        node = ng.nodes.new(type=node_type)
+                        node.node_tree = created_groups.get(shortname)
+                        node = internal_node_data(node_def, node, name_to_node, name)
+                    else:
+                        #print(f"Internal nodegroup (`{node_name}`) has internal nodegroup. Attempting to recurse.")
+                        nodegroup_entry = nodegroup_json_data.get(shortname)
+                        internal_group = create_internal_nodegroup_from_ng_data(shortname, nodegroup_entry, nodegroup_json_data, created_groups)
+                        node = ng.nodes.new(type=node_type)
+                        node.node_tree = internal_group
+                        created_groups[node_name] = internal_group
+                        node = internal_node_data(node_def, node, name_to_node, name)
+
+                except Exception as e:
+                    print(f"Failed to create internal nodegroup inside internal nodegroup: {node_name} inside {ng_name}:    {e}")
+            else:
+                try:
+                    node = ng.nodes.new(type=node_type)
+                    node = internal_node_data(node_def, node, name_to_node, name)
+               
+                except Exception as e:
+                    print(f"[Warning] Failed to create internal node {ng_name}: {e}")
+
+        # Center nodes around (0, 0) in the node group
+        if name_to_node:
+            xs = [node.location.x for node in name_to_node.values()]
+            ys = [node.location.y for node in name_to_node.values()]
+            min_x, max_x = min(xs), max(xs)
+            min_y, max_y = min(ys), max(ys)
+
+            center_x = (min_x + max_x) / 2
+            center_y = (min_y + max_y) / 2
+
+            # Offset all internal nodes to center them at (0, 0)
+            for node in name_to_node.values():
+                node.location.x -= center_x
+                node.location.y -= center_y
+
+            group_input.location = (-200 - (max_x - center_x), 0)
+            group_output.location = (200 + (max_x - center_x), 0)
+        else:
+            group_input.location = (-500, 0)
+            group_output.location = (500, 0)
+
+        # Add GroupInput and GroupOutput to node lookup map
+        name_to_node["GroupInput"] = group_input
+        name_to_node["GroupOutput"] = group_output
+
+        #print(f"About to send {name} to socket and link assignment.")
+        socket_and_link_assignment(ng_data, name_to_node, ng)
+
+    except Exception as e:
+        print(f"[Warning] Failed to create internal nodegroup {ng_name}: {e}")
+
+    return ng
+
+def create_nodegroup_from_ng_data(name, key_node_type, ng_data, node_id, nodegroup_json_data, created_groups):
+
     if node_id_labels == True:
         ng_name = "[" + node_id + "]" + name
     elif name == "":
-        ng_name = node_type
+        ng_name = key_node_type
     else:
         ng_name = name
 
@@ -1258,119 +1606,48 @@ def create_nodegroup_from_ng_data(name, node_type, ng_data, node_id, connections
     if colour_str:
         colour_key = colour_str.strip().lower()
         try:
-            node_group.color_tag = colour_key
+            node_group.color_tag = colour_str
         except:
             node_group.color_tag = COLOR_NAME_TO_TAG.get(colour_key, "NONE")
 
     # === Group input/output nodes ===
     group_input = node_group.nodes.new('NodeGroupInput')
     group_output = node_group.nodes.new('NodeGroupOutput')
-    #print("about to do internal nodes")
     # === Internal node creation ===
     node_defs = ng_data.get("nodes", [])
     name_to_node = {}
     for node_def in node_defs:
         node_type = node_def.get("type")
         node_name = node_def.get("name")
-        location = node_def.get("location", [0, 0])
-        operation = node_def.get("operation", None)
-        blend_type = node_def.get("blend_type", None)
-        data_type = node_def.get("data_type", None)
-        default_value = node_def.get("default_value", 0.0)
-        label = node_def.get("label")
-        param_t_f = node_def.get("param_true_false")
-        guid = node_def.get("texture_guid")
-
-############        :: set up for internal nodegroups
-        int_nodegroup = node_def.get("is_nodegroup")
-
-            ### create the new nodetree first, then instance it here.
-
-
-
-        if node_name == "":
-            node_name = node_type
-        if label:
-            debug_print("nodegroup_creation", f"Label found for {node_name} in {ng_name}")
-############        :: set up for internal nodegroups
-
         try:
-            if int_nodegroup:
-                node_group = bpy.data.node_groups.new(ng_name, 'ShaderNodeTree')
-                #but not really this line. Actually just figure out how to make it recursive, nodegroups in nodegroups. Would be very helpful.
-
-##----------------
-            node = node_group.nodes.new(type=node_type)
-            node.location = location
-            if operation and hasattr(node, "operation"):
-                valid_ops = [item.identifier for item in node.bl_rna.properties["operation"].enum_items]
-                if operation in valid_ops:
-                    node.operation = operation
-
-            # Blend type enum
-            if blend_type and hasattr(node, "blend_type"):
-                blends = [item.identifier for item in node.bl_rna.properties["blend_type"].enum_items]
-                if blend_type in blends:
-                    node.blend_type = blend_type
-
-            # Data type enum
-            if data_type and hasattr(node, "data_type"):
-                datas = [item.identifier for item in node.bl_rna.properties["data_type"].enum_items]
-                if data_type in datas:
-                    node.data_type = data_type
-
-            if node_name == "":
-                name_to_node[node_type] = node
-            else:
-                name_to_node[node_name] = node
-            debug_print("nodegroup_creation", f"About to attempt default values for {ng_name}")
-            if node_type == "ShaderNodeValue":
-                #print("found value node")
-                if default_value:
-                    #print("Default value found for this node:")
-                    #print(node_name)
-                    #print(default_value)
+            if node_type == "ShaderNodeGroup":
+                if key_node_type in track_nodes or node_id in track_nodes:
+                    print("nodegroup inside a tracked node: ", node_type, node_name)
+                shortname = node_name.split(".")[0]
+                testnode = next((name for name in created_groups if name == shortname), None)
+                if testnode:
+                    node = node_group.nodes.new(type=node_type)
+                    node.node_tree = created_groups.get(shortname)
+                    node = internal_node_data(node_def, node, name_to_node, name)
+                else:
+                    #print(f"Internal nodegroup (`{node_name}`) has internal nodegroup. Attempting to recurse.")
+                    nodegroup_entry = nodegroup_json_data.get(node_name)
                     try:
-                        val = float(default_value)
-                        node.outputs[0].default_value = val
-                        debug_print(["nodegroup_creation", "default_values"], f"[Set] ShaderNodeValue {node_id} value set to {val}")
-                    except ValueError:
-                        debug_print(["native_nodes", "errors"], f"Warning: X value '{x_str}' is not a valid number.")
-
-            try:
-                for sock_name, val in node_def.get("default_values", {}).items():
-                    debug_print("default_values", f"Node `{node_name}`: socket `{sock_name}`: default value `{val}`") #::::?
-                    socket = find_socket_by_identifier_or_name(node, sock_name, is_input=True)
-                    if not socket:
-                        #print(f"socket not found by name or identifier for {node_name}, {sock_name}")
-                        if node_type == "ShaderNodeValue":
-                            socket = find_socket_by_identifier_or_name(node, sock_name, is_input=False)
-                    if socket:
-                        #print(f"Socket `{sock_name}` found on node `{node_name}`")
-                        if not socket.is_linked and hasattr(socket, "default_value"):
-                            try:
-                                socket.default_value = val
-                                #print(f"Set default value `{val}` on socket `{sock_name}` of node `{node_name}`")
-                            except Exception as e:
-                                debug_print(["nodegroup_creation", "sockets", "errors"], f"[WARN] Failed to set default on {node.name}.{socket.identifier}: {e}")
-            except:
-                print(f"Skipped default values for {node_id}, {node_type}.")
-## labels from split name for image textures.
-            if "ShaderNodeTexImage" in node_type:
-                if " - " in name:
-                    group, imagename = name.split(" - ", 1)
-                    node.label = imagename
-
-                    if param_t_f is False:
-                        node.label = imagename + guid
-
-                if label:
-                    node.label = label
-
+                        internal_group = create_internal_nodegroup_from_ng_data(node_name, nodegroup_entry, nodegroup_json_data, created_groups)
+                        node = node_group.nodes.new(type=node_type)
+                        node.node_tree = internal_group
+                        created_groups[node_name] = internal_group
+                        node = internal_node_data(node_def, node, name_to_node, name)
+                    except Exception as e:
+                        print(f"Failed to create internal nodegroup: {e}")
+            else:
+                node = node_group.nodes.new(type=node_type)
+                node = internal_node_data(node_def, node, name_to_node, name)
+            if node_id in track_nodes:
+                print("Tracked node inside nodegroup: ", node)
         except Exception as e:
             debug_print(["nodegroup_creation", "errors"], f"[Warning] Failed to create node {node_name}: {e}")
-    #print("internal nodes done")
-    # Center nodes around (0, 0) in the node group
+
     if name_to_node:
         xs = [node.location.x for node in name_to_node.values()]
         ys = [node.location.y for node in name_to_node.values()]
@@ -1380,131 +1657,24 @@ def create_nodegroup_from_ng_data(name, node_type, ng_data, node_id, connections
         center_x = (min_x + max_x) / 2
         center_y = (min_y + max_y) / 2
 
-        # Offset all internal nodes to center them at (0, 0)
         for node in name_to_node.values():
             node.location.x -= center_x
             node.location.y -= center_y
 
-        # Place GroupInput to the left, centered vertically
         group_input.location = (-200 - (max_x - center_x), 0)
-        # Place GroupOutput to the right, centered vertically
         group_output.location = (200 + (max_x - center_x), 0)
     else:
-        # Fallback default position if no internal nodes
         group_input.location = (-500, 0)
         group_output.location = (500, 0)
-    # Add GroupInput and GroupOutput to node lookup map
+
     name_to_node["GroupInput"] = group_input
     name_to_node["GroupOutput"] = group_output
 
-    # === Parse links early to detect socket types for auto-inference ===
-    inferred_socket_types = {}  # name: bl_idname
-    for link in ng_data.get("links", []):
-        if len(link) != 4:
-            continue
-        from_node, from_sock, to_node, to_sock = link
-        # Infer input socket type (GroupInput)
-        if from_node == "GroupInput" and to_node in name_to_node:
-            target_node = name_to_node[to_node]
-            target_socket = find_socket_by_identifier_or_name(target_node, to_sock, is_input=True)
-            if target_socket:
-                inferred_socket_types[from_sock] = target_socket.bl_idname
-        # Infer output socket type (GroupOutput)
-        if to_node == "GroupOutput" and from_node in name_to_node:
-            source_node = name_to_node[from_node]
-            source_socket = find_socket_by_identifier_or_name(source_node, from_sock, is_input=False)
-            if source_socket:
-                inferred_socket_types[to_sock] = source_socket.bl_idname
-    debug_print(["nodegroup_creation", "sockets"], f"starting interface socket creation")
-    #print("Parsed links early to detect socket types.")
-    # === Interface socket creation ===
-    socket_map = {}
-    for direction, in_out, group_node in [
-        ("inputs", "INPUT", group_input),
-        ("outputs", "OUTPUT", group_output),
-    ]:
-        socket_defs = ng_data.get("sockets", {}).get(direction, {})
-        #print("Added input and output sockets to interface.")
-        for idx_str, sock_def in socket_defs.items():
-            #print(socket_defs)
-            if isinstance(sock_def, list):
-                #print(socket_defs)
-                sock_name, sock_type = sock_def
-                if sock_type == "NodeSocketFloatFactor":
-                    sock_type = "NodeSocketFloat"
-                    debug_print("sockets", f"Corrected sock_type to: {sock_type}")
-            else:
-                sock_name = sock_def
-                #print(f"sock def: {sock_def}")
-                if sock_name == "NodeSocketFloatFactor":
-                    sock_type = "NodeSocketFloat"
-                    debug_print("sockets", f"Corrected sock_type to: {sock_type}")
-                elif direction == "inputs":
-                    input_types = ng_data.get("input_types", {})
-                    if input_types:
-                        #print(f"Input types found: {input_types}")
-                        for type_idx_str, inputtype in input_types.items():
-                            #print(f"{idx_str} // {type_idx_str}")
-                            if type_idx_str in idx_str:
-                                sock_type = inputtype
-                                continue
-                            else:
-                                #print(f"No input types found.")
-                                continue
-                    else:
-                        sock_type = inferred_socket_types.get(sock_name, 'NodeSocketFloat')
+    if node_id in track_nodes or name in track_nodes:
+        print(f"{node_id}, {name} is going to socket and link assignment")
 
-                elif direction == "outputs":
-                    output_types = ng_data.get("output_types", {})
-                    if output_types:
-                        #print(f"output types found: {output_types}")
-                        for type_idx_str, outputtype in output_types.items():
-                            #print(f"{idx_str} // {type_idx_str}")
-                            if type_idx_str in idx_str:
-                                sock_type = outputtype
-                                continue
-                            else:
-                                #print(f"No output types found.")
-                                continue
-                    else:
-                        sock_type = inferred_socket_types.get(sock_name, 'NodeSocketFloat')
-                else:
-                    sock_type = inferred_socket_types.get(sock_name, 'NodeSocketFloat')
+    socket_and_link_assignment(ng_data, name_to_node, node_group)
 
-            if sock_type == "NodeSocketFloatFactor":
-                sock_type = "NodeSocketFloat"
-
-            node_group.interface.new_socket(name=sock_name, in_out=in_out, socket_type=sock_type)
-
-    debug_print("nodegroup_creation", "About to create links for internal nodes")
-    # === Create links ===
-    for link in ng_data.get("links", []):
-        if len(link) != 4:
-            debug_print(["links", "errors"], f"[Warning] Invalid link format: {link}")
-            continue
-        #print(f"link:: {link}")
-
-        from_node_name, from_sock_id, to_node_name, to_sock_id = link
-        from_node = name_to_node.get(from_node_name)
-        to_node = name_to_node.get(to_node_name)
-        #print(f"from_node_name, from_sock_id, to_node_name, to_sock_id: {from_node_name}, {from_sock_id}, {to_node_name}, {to_sock_id}")
-
-        if not from_node or not to_node:
-            debug_print(["links", "errors"], f"[Warning] Missing node in link: {link} on {name_to_node}")
-            continue
-
-        from_socket = find_socket_by_identifier_or_name(from_node, from_sock_id, is_input=False)
-        to_socket = find_socket_by_identifier_or_name(to_node, to_sock_id, is_input=True)
-        if not from_socket or not to_socket:
-            debug_print(["links", "errors"], f"[Warning] Could not find sockets in link: {link}")
-            continue
-
-        try:
-            node_group.links.new(from_socket, to_socket)
-        except Exception as e:
-            debug_print(["links", "errors"], f"[Warning] Failed to create link {link}: {e}")
-
-    debug_print("nodegroup_setup", "returning nodegroup")
     return node_group
 
 def add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat):
@@ -1517,67 +1687,37 @@ def add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat):
      'TextureFilterOverride': 'Default', 'TextureGUID': '7c850182-9bbc-bdee-22f1-706d81d4d2cb'},
     'Location': {'x': 9070.98, 'y': -3002.44}, 'Is_NodeGroup': True}
     """
-    #print(texture_data)
-    #print(len(texture_nodegroups))
-    #print(len(texture_data))
+    tex_number = len(texture_nodegroups)
     for nodegroup in texture_nodegroups:
 
-        #print(f"[START]       Nodegroup in the 'add images function (nodegroup.name): {nodegroup.name}")
-        #for datapoint in texture_data[nodegroup]["d2p1_Attributes"]:
-            #print(datapoint)
         uuid = texture_data[nodegroup]["d2p1_Attributes"].get("TextureGUID", "")
-        #print(f"UUID: {uuid}")
         node_name = texture_data[nodegroup]["Node_Name"]
-        #print(f"FROM DATA: node_name from texture data: {node_name}")
-#DetailNormalMap - DT_Skin_A_NM <nodetree name?
-#[1233][Texture2DNode_vector] < instance name
 
-        #print(texture_data[nodegroup])
         if uuid:
-            ### currently accesses the db repeatedly. should be able to make this better by batching the uuids to be looked up.
             conn = sqlite3.connect(SQLITE_PATH)
             cursor = conn.cursor()
             cursor.execute("SELECT LocalPath, SRGB, Template FROM Textures WHERE UUID = ?", (uuid,))
             found_texture = cursor.fetchone()
 
             if found_texture:
-                #print(f"[DB]     Found texture by UUID: {uuid}")
-                #print(f"nodegroup name: {nodegroup.name}")#", nodegroup label: {nodegroup.label}")
-                #continue
                 local_path, srgb_raw, label = found_texture
                 srgb_flag = str(srgb_raw).strip().lower() == "true"
                 color_space = "sRGB" if srgb_flag else "Non-Color"
-                #old_tree = nodegroup
-                #nodegroup = nodegroup.nodetree
-                #new_tree = nodegroup.copy()   # duplicate datablock
-                #nodegroup = new_tree          # reassign this node to point at the copy
-                #print(old_tree, nodegroup)
-                #print(f"New nodegroup: {nodegroup}")
                 node = next((n for n in nodegroup.nodes if n.type == "TEX_IMAGE"), None)
                 if node:
-                    old_node = node
-                    #print(f"node found: {node.name}")
+                    old_node = node ## I have to re-fix this. Lost the revision in the great unicode disaster.
                 if node.image:
-                    #print("Image already present.")
-                    #if node.image.path == local_path, do not make new. ::todo
                     node.image = node.image.copy()
 
+    
                 img = bpy.data.images.load(local_path, check_existing=True)
-                #if img:
-                    #print(f"Found image, {img}")
-                #else:
-                    #print("No image found.")
-                node.image = img
-                node.image.colorspace_settings.name = color_space
-                debug_print("image_textures", f"  [OK] Set Image '{label}' = {os.path.basename(local_path)} ({color_space})")
-                #print(f"  [OK] Set Image '{label}' = {os.path.basename(local_path)} ({color_space})")
-                #print(dir(node.image))
-                #print(f"[ENDING]        Tex image added, nodegroup: {nodegroup}, nodegroup name: {nodegroup.name}, node: {node}, node.image: {node.image}")
-                #if old_node == node:
-                #    print("old_node == node")
-                #else:
-                #    print("old_node is different to node...")
 
+                if not img:
+                    debug_print("image_textures", f"No image found from `{local_path}` for {node_name}.")
+                else:
+                    node.image = img
+                    node.image.colorspace_settings.name = color_space
+                    debug_print("image_textures", f"  [OK] Set Image '{label}' = {os.path.basename(local_path)} ({color_space})")
         else:
             print("INFO: NO UUID FOUND.")
 
@@ -1587,13 +1727,8 @@ def add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat):
             if node.type == 'GROUP' and node.node_tree == nodegroup:
                 instances.append(node)
 
-        #for inst in instances:
-            #print(inst.name, inst.bl_label, inst.location)
-            #loc = inst.location
-            #inst.location = loc + loc
+    return tex_number
 
-
-# === Helper to build cleaned connections list ===
 def build_connections_list(connections_json):
 
     connections_list = []
@@ -1604,16 +1739,15 @@ def build_connections_list(connections_json):
             "to_socket": conn_data.get("To_Socket"),
         })
 
-    debug_print("links", "Returning connections list:")
+    debug_print("links", "Returning connections list.")
     return connections_list
 
 # === Create master material and attach ===
-def create_material_and_instance(template_name, blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries, nodes_json, nodegroup_json_data, connections_list, connections_json):
+def create_material_and_instance(template_name, blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries, template_file_nodes, nodegroup_json_data, connections_list, connections_json, test_for_internal_entries):
 
     ng_group_data = {}
+    created_groups = {}
     obj = bpy.context.active_object
-    print()
-    debug_print("errors", f"Printing Error log...")
 
     if not obj or obj.type != 'MESH':
         raise RuntimeError("Select a mesh object")
@@ -1630,29 +1764,29 @@ def create_material_and_instance(template_name, blendernative_entries, nodegroup
         # FULL CLEAR
     node_tree.nodes.clear()
     node_tree.links.clear()
-    nodes = mat.node_tree.nodes
     obj.active_material = mat
 
-    get_correct_native_nodes(blendernative_entries, node_tree, nodes_json, nodegroup_json_data, connections_list)
-    set_up_nodegroups(nodegroup_entries, node_tree, nodes_json, nodegroup_json_data, connections_list, template_name)
-
+    native_number = get_correct_native_nodes(blendernative_entries, node_tree, template_file_nodes, nodegroup_json_data, connections_list)
+    print(f"[STATUS]  Finished getting {native_number} native nodes.")
+    nodegroup_number = set_up_nodegroups(nodegroup_entries, node_tree, template_file_nodes, nodegroup_json_data, connections_list, template_name, created_groups)
+    print(f"[STATUS]  Finished setting up {nodegroup_number} nodegroups.")
     if texture_nodegroups:
-        add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat)
-
-    ng_group_data = set_up_ng_blocks(ng_block_node_entries, nodes_json, nodegroup_json_data, connections_list, node_tree, pattern_entries)
-    pattern_node_entries = generate_pattern_nodegroup(pattern_entries, ng_group_data, nodegroup_json_data)
-    set_up_nodegroups(pattern_node_entries, node_tree, nodes_json, nodegroup_json_data, connections_list, template_name) # run again with contained node locations already found
-    missed_sockets = create_blender_links(node_tree, connections_list, node_instance_map, global_socket_map, used_connectors)
+        tex_number = add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat)
+        print(f"[STATUS]  Added images to {tex_number} texture nodegroups")
+    ng_group_data = get_pattern_location(ng_block_node_entries)
+    if ng_group_data != "No Data":
+        print("[STATUS]  Got pattern location, about to generate nodegroup for the the Pattern.")
+        pattern_node_entries = generate_pattern_nodegroup(pattern_entries, ng_group_data)
+        print("[STATUS]  Done getting pattern node entries")
+        pattern_number = set_up_nodegroups(pattern_node_entries, node_tree, template_file_nodes, nodegroup_json_data, connections_list, template_name, created_groups) # run again with contained node locations already found
+        print(f"[STATUS]  Finished setting up {pattern_number} pattern nodegroups.")
+    missed_sockets, links_number = create_blender_links(node_tree, connections_list, global_socket_map)
+    print(f"[STATUS]  Finished creating {links_number} links")
     add_default_values_to_ng(node_tree, node_instance_map, nodegroup_entries, nodegroup_json_data, global_socket_map)
-
+    print("[STATUS]  Added default vals to nodegroups")
     return node_tree, missed_sockets, mat
 
-def remove_temp_nodes(node, node_tree, temp_nodes):
-    for node in temp_nodes: #------------------- Note: If reroutes start failing, move this to after links are created.
-        node_tree.nodes.remove(node)
-    temp_nodes.clear()
-
-def create_blender_links(master_tree, connections_list, node_instance_map, global_socket_map, used_connectors):
+def create_blender_links(master_tree, connections_list, global_socket_map):
 
     missed_sockets = []
     socket_to_node = {
@@ -1661,6 +1795,7 @@ def create_blender_links(master_tree, connections_list, node_instance_map, globa
         for socket_id in sockets
     }
 
+    links_number = len(connections_list)
     for conn in connections_list:
         from_sid = conn["from_socket"]
         to_sid = conn["to_socket"]
@@ -1668,33 +1803,58 @@ def create_blender_links(master_tree, connections_list, node_instance_map, globa
         from_nid = socket_to_node.get(from_sid)
         to_nid = socket_to_node.get(to_sid)
         if not from_nid or not to_nid:
-           #print("Socket is not from_nid or to_nid")
+            debug_print("sockets", "Socket is not from_nid or to_nid")
             continue
+
+        try:
+            if from_nid in track_nodes:
+                print(f"Tracked node {from_nid} has just arrived in 'create_blender_links'. Outputs follow.")
+                print(f"global_socket_map[from_nid]: {global_socket_map[from_nid]}. Conn: {conn}")
+                for sock in global_socket_map[from_nid].get(from_sid):
+                    print(f"Output sock: {sock}")
+            if to_nid in track_nodes:
+                print(f"Tracked node {to_nid} has just arrived in 'create_blender_links'. Inputs follow.")
+                print(f"global_socket_map[to_nid]: {global_socket_map[to_nid]}. Conn: {conn}")
+                for sock in global_socket_map[to_nid].get(to_sid):
+                    print(f"Input sock: {sock}")
+
+        except Exception as e:
+            print(f"Failed to print socket data for tracked node: {e}. [link: {conn}]")
 
         from_socket = global_socket_map[from_nid].get(from_sid)
         to_socket = global_socket_map[to_nid].get(to_sid)
+
         if not from_socket or not to_socket:
-            #print("from socket or to socket missing")
+            debug_print("sockets", f"from socket or to socket missing for from_socket_id or to_socket_id on nodes: (fromnode: `{from_nid}`, fromsock: `{from_sid}`, tonode: `{to_nid}`, tosock: `{to_sid}`)")
+            if not from_socket:
+                debug_print("sockets", f"From socket missing: Not in global socket map for node id/sock id. Node id: `{from_nid}`, sock id: `{from_sid}`, sock name: `{from_socket}`")
             continue
         try:
             master_tree.links.new(from_socket, to_socket)
         except Exception as e:
-            print(f"[Exception] Failed to make connection for {from_sid} and/or {to_sid}: {e}")
+            add_frame("failed_in_create_links", from_nid, from_sid, "output_socket", conn, e, connections_list, master_tree, global_socket_map)
 
         actual_link_exists = any(
             l.from_socket == from_socket and l.to_socket == to_socket
             for l in master_tree.links
         )
         if not actual_link_exists:
-            #print(f"[Warning] Link did NOT register in Blender: {from_nid}:{from_sid} ({from_socket.name}) ({from_socket.type}) > {to_nid}:{to_sid} ({to_socket.name}, ({to_socket.type}))")
-            missed_sockets.append(tuple((from_nid, from_sid, to_nid, to_sid)))
-            from pprint import pprint
+            try:
+                debug_print("sockets", f"[Warning] Link did NOT register in Blender: {from_nid}:{from_sid} ({from_socket.name}) ({from_socket.type}) > {to_nid}:{to_sid} ({to_socket.name}, ({to_socket.type}))")
+                missed_sockets.append(tuple((from_nid, from_sid, to_nid, to_sid)))
+                add_frame("failed_in_create_links_actual_links", from_nid, from_sid, "output_socket", conn, None, connections_list, master_tree, global_socket_map)
+            except Exception as e:
+                print(f"Failed to print that no actual link exists: {e}")
 
-    return missed_sockets
+    return missed_sockets, links_number
 
+def remove_temp_nodes(node, node_tree, temp_nodes):
+    for node in temp_nodes:
+        node_tree.nodes.remove(node)
+    temp_nodes.clear()
+    
 def try_failed_links_again(node_tree, missed_sockets, global_socket_map):
     #This mostly exists because reroutes change when their type changes, and all this mess was to fix that. It worked, but god was it a painful afternoon.
-    socket_holding = []
     socket_identifiers = {}
     node_entity = None
     node_name_dict = {}
@@ -1703,86 +1863,76 @@ def try_failed_links_again(node_tree, missed_sockets, global_socket_map):
         socket_identifiers[node_id] = {}
         for socket_id, socket in sockets.items():
             if socket:
-                #print(f"socket identifiers: {socket.identifier}")
-                if socket.identifier == "":
-                    #print(f"socket name instead: {socket.name}")
+                try:
+                    if socket.identifier:
+                        if socket.identifier == "" or socket.identifier == None:
+                            socket_identifiers[node_id][socket_id] = socket.name
+                        else:
+                            socket_identifiers[node_id][socket_id] = socket.identifier
+                    else:
+                        socket_identifiers[node_id][socket_id] = socket.name
+                except:
                     socket_identifiers[node_id][socket_id] = socket.name
-                else:
-                    socket_identifiers[node_id][socket_id] = socket.identifier
                 node_entity = socket.node
                 node_name = node_entity.name
                 node = node_tree.nodes.get(node_name)
                 node_name_dict[socket_id] = node.name
             else:
                 debug_print("sockets", f"Sockets for {node_id} do not exist.")
+                add_frame("sockets_dont_exist", node_id, socket_id, None, None, None, None, node_tree, global_socket_map)
 
     for from_nid, from_sid, to_nid, to_sid in missed_sockets:
-        from_socket_id = None
+        from_sock_id = None
         to_sock_id = None
 
-#node names
         to_nodename = node_name_dict[to_sid]
-        #print(f"To node from node_name_dict: {to_nid}")
         from_nodename = node_name_dict[from_sid]
-# node objects
+
         from_node = node_tree.nodes.get(from_nodename)
         to_node = node_tree.nodes.get(to_nodename)
 
-        #print(f"To node {to_nid} // to sock ID: {to_sid}: {to_node}")
         to_sock_id = socket_identifiers[to_nid][to_sid]
-        #print(f"From node {from_nid} // to sock ID: {from_sid}: {from_node}")
         from_sock_id = socket_identifiers[from_nid][from_sid]
 
         if to_nid in socket_identifiers and to_sid in socket_identifiers[to_nid]:
-            #print(f"to_sid {to_sid} in socket identifiers for node {to_nid}")
             to_sock_id = socket_identifiers[to_nid][to_sid]
         if from_nid in socket_identifiers and from_sid in socket_identifiers[from_nid]:
-            #print(f"from_sid {from_sid} in socket identifiers for node {from_nid}")
             from_sock_id = socket_identifiers[from_nid][from_sid]
         else:
-            #print(f"No from_sid {from_sid} in socket identifiers for node {from_nid}")
             debug_print("sockets", f"No to_sid {to_sid} in socket identifiers for node {to_nid}")
 
         if to_sock_id:
             for s in to_node.inputs:
-                #print(f"Checking socket: {s}, identifier: {s.identifier}, target: {to_sock_id}")
                 if s.identifier == to_sock_id:
                     to_socket = s
-                    #print(f"from_socket matches: {to_socket}, {s.identifier}")
                     break
 
         if from_sock_id:
             for s in from_node.outputs:
-                #print(f"Checking socket: {s}, identifier: {s.identifier}, target: {from_sock_id}")
                 if s.identifier == from_sock_id:
                     from_socket = s
-                    #print(f"from_socket matches: {from_socket}, {s.identifier}")
                     break
 
         try:
             node_tree.links.new(from_socket, to_socket)
-            #print(f"Connected: {from_nid}:{from_sock_id} → {to_nid}:{to_sock_id}")
         except Exception as e:
             #print(f"Failed to connect: {from_nid}:{from_sock_id} → {to_nid}:{to_sock_id} because {e}")
             debug_print("errors", f"Failed to connect: {from_nid}:{from_sid} → {to_nid}:{to_sid} because {e}")
-        #bpy.context.view_layer.update()
+            link = [from_nid, from_sid, to_nid, to_sid]
+            add_frame("failed_again_to_connect_failed_links", from_nid, from_sid, "output_socket", link, e, None, node_tree, global_socket_map)
 
     mat_output = None
     for node in node_tree.nodes:
 
         if node.name == "Material Output":
             mat_output = node
-            #print(f"Node {node} claims to be material output.")
         if not mat_output or mat_output is None:
-            #print("No mat_output yet. Generating:")
             mat_output = node_tree.nodes.new("ShaderNodeOutputMaterial")
-            #print(f"Node {mat_output} claims to be material output.")
         if mat_output:
             matnode = next((n for n in node_tree.nodes if n.type == 'GROUP' and n.node_tree and "MaterialNode" in n.name), None)
             if not matnode:
                 debug_print("errors", "No materialnode found...")
             else:
-                from mathutils import Vector
                 matnode_location = matnode.location
                 mat_output.location = matnode_location + Vector((250.0, 0.0))
                 node_tree.links.new(matnode.outputs[0], mat_output.inputs[0])
@@ -1791,19 +1941,31 @@ def try_failed_links_again(node_tree, missed_sockets, global_socket_map):
 
 def run(template_data):
 
+    from datetime import date
+    starttime = datetime.now()
+    startdate = date.today()
     print("\n" * 2)
-    print("\n" + "="*40)
-    print("=== Template generation started at", datetime.now(), "===")
-    print("="*40 + "\n")
-    print("\n" * 2)
+    print(" " * 13 + "="*40)
+    print(f"  === Template generation started at {starttime} ===")
+    print(" " * 17 + "="*32 + "\n")
 
-    template_name, MAIN_JSON_PATH = get_template_name(template_data)
+    if not template_data:
+        MAIN_JSON_PATH = r"F:\test\new_pattern\stage_5_tmp_CHAR_Skin_Head_v3.json"
+        template_name = "CHAR_Skin_Head_test"
+        print(f"Running directly: using hardcoded input JSON. Input JSON path: {MAIN_JSON_PATH}, template name: {template_name}")
+    else:
+        template_name, MAIN_JSON_PATH = get_template_name(template_data)
+
+    if template_name == None or MAIN_JSON_PATH == None:
+        print("[ERROR]  No template name or template JSON path; ending early.")
+        return None
+    post_file_generation_time = datetime.now()
 
     # === LOAD JSON NODES ===
     try:
         with open(MAIN_JSON_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
-            nodes_json = data.get("Nodes", {})
+            template_file_nodes = data.get("Nodes", {})
             connections = data.get("Connections", {})
     except Exception as e:
         print("Error trying to load main JSON file:", e)
@@ -1814,23 +1976,63 @@ def run(template_data):
     except Exception as e:
         print("Error trying to load nodegroup JSON file:", e)
 
-    connections_list = build_connections_list(data.get("Connections", {}))
-    clear_all_ng_from_file()
-    blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries = get_node_sets(nodes_json, nodegroup_json_data)
-    node_tree, missed_sockets, material = create_material_and_instance(template_name, blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries, nodes_json, nodegroup_json_data, connections_list, connections)
-    remove_temp_nodes(node_instance_map, node_tree, temp_nodes)
-    try_failed_links_again(node_tree, missed_sockets, global_socket_map)
-    exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entries, uv_maps_added)
-    debug_print("UV_maps", f"Added {len(uv_maps_added)} UV Map nodes to the material.")
-    #print(f"Added {len(node_tree.nodes) -
-
-
-    print("Template generated.")
     print()
+    print(f"Starting template generation... \n       _______________")
+    print("\n")
+    connections_list = build_connections_list(data.get("Connections", {}))
+    if remove_existing_nodegroups == True:
+        clear_all_ng_from_file()
+    blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries, test_for_internal_entries = get_node_sets(template_file_nodes)
+    node_tree, missed_sockets, material = create_material_and_instance(template_name, blendernative_entries, nodegroup_entries, ng_block_node_entries, pattern_entries, template_file_nodes, nodegroup_json_data, connections_list, connections, test_for_internal_entries)
+    try_failed_links_again(node_tree, missed_sockets, global_socket_map)
+    exceptional_nodes(connections_list, template_name, node_tree, nodegroup_entries, blendernative_entries)
+    remove_temp_nodes(node_instance_map, node_tree, temp_nodes)
+    
+    if not no_frames:
+        ## Why is this dependent on no_frames?
+        retest_connections_from_connection_list(connections_list, node_tree, global_socket_map)
+    
+    endtime = datetime.now()
+    print()
+    print(f"=== Template generation completed at {endtime} ===")
+    print()
+
+    start_sec_microsec = str(f"{starttime.second}.{starttime.microsecond}")
+    end_sec_microsec = str(f"{endtime.second}.{endtime.microsecond}")
+    total_microsec = float(end_sec_microsec) - float(start_sec_microsec)
+    rounded_microsec = round(total_microsec, 3)
+    total_min = endtime.minute - starttime.minute
+
+    tempfile_microsec = str(f"{post_file_generation_time.second}.{post_file_generation_time.microsecond}")
+    filegen_microsec = float(tempfile_microsec) - float(start_sec_microsec)
+    filegen_rounded_microsec = round(filegen_microsec, 3)
+    filegen_min = post_file_generation_time.minute - starttime.minute
+
+    print(f"  Template Generation in full took {total_min} minutes and {rounded_microsec} seconds to complete.")
+    print(f"  File generation alone took {filegen_min} minutes and {filegen_rounded_microsec} seconds to complete.")
+    print(" ")
+    runtime = str(f"{total_min}m.{rounded_microsec}s")
+    filegen_dur = str(f"{filegen_min}m.{filegen_rounded_microsec}s")
+    csv_output_dict.update({"total_runtime":runtime, "filegen_runtime": filegen_dur, "notes": csv_notes, "startdate": startdate})
+
+    def append_dict_to_csv(csv_path, data: dict):
+        import csv
+        file_exists = os.path.isfile(csv_path)
+
+        with open(csv_path, mode='a', newline='', encoding='utf-8') as csvfile:
+            writer = csv.DictWriter(csvfile, fieldnames=data.keys())
+
+            if not file_exists:
+                writer.writeheader()
+            writer.writerow(data)
+
+    append_dict_to_csv(csv_path, csv_output_dict)
     return material
 
 # CLI entry point
 if __name__ == "__main__":
 
-    # When running directly, use the global default
-    run(sourcefile, force_new_template)
+    try:
+        run(None)
+    except:
+        run(template_data)

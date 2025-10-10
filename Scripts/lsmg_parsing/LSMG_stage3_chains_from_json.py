@@ -1,5 +1,8 @@
-#create connection blocks that include internal sockets of both to and from nodes
-#working internal socket names and enums added when present
+# written for Blender 4.3
+# harpoonLobotomy, 10/10/25
+
+# create connection blocks that include internal sockets of both to and from nodes
+# working internal socket names, and enums added when present.
 
 import json
 
@@ -12,8 +15,6 @@ def build_internal_socket_map(nodes):
     socket_map = {}
 
     for node_id, node_data in nodes.items():
-        # Internal connectors
-
         # Input connectors
         for conn in node_data.get("m_Inputs", {}).get("Connectors", []):
             socket_id = conn.get("Socket_Id")
@@ -37,9 +38,7 @@ def build_internal_socket_map(nodes):
     return socket_map
 
 def build_enum_map_from_nodes(nodes):
-    """
-    Build a mapping of socket_id -> enum_value by scanning all connectors in all nodes.
-    """
+
     enum_map = {}
 
     for node_data in nodes.values():
@@ -50,7 +49,6 @@ def build_enum_map_from_nodes(nodes):
                 enum_val = conn.get("Enum")
                 if socket_id and enum_val is not None:
                     enum_map[socket_id] = enum_val
-        # Also check internal connectors if needed
         for conn in node_data.get("Internal_Connectors", []):
             socket_id = conn.get("ID") or conn.get("Socket_Id")
             enum_val = conn.get("Enum")
@@ -60,18 +58,12 @@ def build_enum_map_from_nodes(nodes):
     return enum_map
 
 def enrich_connections_with_internal_sockets(data):
-    """
-    Enrich the Connections dict with:
-    - From_Node and From_Internal_Socket
-    - To_Node and To_Internal_Socket
-    - From_Node_Type_Name
-    - To_Node_Type_Name
-    """
+
     nodes = data.get("Nodes", {})
     connections = data.get("Connections", {})
 
     socket_map = build_internal_socket_map(nodes)
-    enum_map = build_enum_map_from_nodes(nodes)  # get enum info here
+    enum_map = build_enum_map_from_nodes(nodes)
     enriched_connections = {}
 
     for conn_id, conn in connections.items():
@@ -102,7 +94,6 @@ def enrich_connections_with_internal_sockets(data):
                         from_socket_name = c.get("Conn_Name", "")
                         break
 
-        # Same for to_socket_name
         if to_node and to_socket:
             to_node_data = nodes.get(to_node, {})
             for group_key in ["m_Inputs", "m_Outputs"]:
@@ -111,7 +102,6 @@ def enrich_connections_with_internal_sockets(data):
                         to_socket_name = c.get("Conn_Name", "")
                         break
 
-        # Same for to_socket_name
         if to_node and to_socket:
             to_node_data = nodes.get(to_node, {})
             for group_key in ["m_Inputs", "m_Outputs"]:

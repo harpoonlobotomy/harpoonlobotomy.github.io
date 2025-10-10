@@ -2,10 +2,10 @@
 
 This document outlines the five-stage processing pipeline used to convert raw LSMG nodegraph files into Blender-compatible data, with accurate node and socket data types and structure.
 
-In brief summary: If you give it a BG3 LSMG (material template) file, it will produce a JSON file that can be used in Blender (with the appropriate companion script in Blender) to rebuild a nodegraph.
+Brief summary: If you give it a BG3 LSMG (material template) file, it will produce a JSON file that can be used in Blender (with the appropriate companion script in Blender) to rebuild a nodegraph.
 Also potentially works with other UE4-based material nodegraphs' XML-like documents, but this is untested.
 
-These scripts are all triggered as needed from within the Material_Generator script if run in Blender; it will find the required template file, trigger file generation, etc. Alternatively, the process can be triggered manually via CLI, with some scripts also able to run independently outside of this process entirely.
+These scripts are all triggered as needed from within the Material_Generator script if run in Blender; it will find the required template file, trigger file generation, etc, with options in a UI panel. The process can be triggered manually via CLI, with some scripts also able to run independently outside of this process entirely.
 
 I believe this document is up to date as of 30/8/25.
 
@@ -29,7 +29,7 @@ I believe this document is up to date as of 30/8/25.
     Input example: stage_3_tmp_CHAR_Fur.json
 		*Supplementary:
 			`pattern_mapping.json`
-			`nodesequence_tracer_pseudonode_cli.py`
+			`pattern_nodetracer.py`
 	Output example: stage_4_tmp_CHAR_Fur.json
 		*Supplementary:
 			`ng_blocks_tmp_CHAR_Fur.json` if any Pattern is found.
@@ -37,7 +37,7 @@ I believe this document is up to date as of 30/8/25.
 	[Note: Use of Patterns is on by default, can be turned off with cli command `--disabled_patterns`]
 	
 
-# Stage 5: LSMG_stage5_merge_2and5_final_output_ngblocks_vers.py
+# Stage 5: LSMG_stage5_merge_2and4_make_final.py
     Input Example:
         `stage_2_tmp_CHAR_Fur.json`
         `stage_4_tmp_CHAR_Fur.json`
@@ -46,28 +46,28 @@ I believe this document is up to date as of 30/8/25.
 		* Supplementary:
 			`ng_blocks_tmp_CHAR_Fur.json` if Pattern was found.
     Output Example: `stage_5_tmp_CHAR_Fur.json`
-	* Will also produce a _missing_nodes.json if any missing nodes are found.
+	* Will also produce `_missing_nodes.json` if any missing nodes are found.
 
 ---
 
-# Wrapper: LSMG_5Stage_Wrapper_jsonvers.py
+# Wrapper: LSMG_5Stage_Wrapper.py
     Input example: CHAR_Fur.lsmg
       * + `native_node_ref.json` and `nodegroup_blueprints.json`
     Output example: stage_5_tmp.json
 
-# Supplementary files:
+# Generating Supplementary Files:
     For native_node_ref:
       Run `BLENDER_export_native_node_data.py`.
     (Key names should match the LSMG node_type.)
 
     For nodegroups:
-    Once nodegroups are created and present in Blender file, make that material Active and applied the the Active object.
-      Run `BLENDER_export_nodegroup_data_whole.py`.
+    Once nodegroups are created and present in Blender file, make that material Active and applied to the the Active object. Will record recursive nodegroups accurately.
+      Run `BLENDER_export_nodegroups_recursive.py`.
 
     For Patterns:
       `node_sequencer_shorthand_converter.py` can be used to assist, but socket & node names must be changed to match the input JSON; this is not yet automated.
       Pattern sequences must match exactly or the pattern will fail; this is intentional to reduce the chance of false positives, as those would be very bad.
-      Patterns currently require the most hand-authoring of any part of the process. When the Pattern is finalised, and Pattern nodegroup provided in Nodegroup Blueprints .json, no futher manual intervention is required.
+      Patterns currently require the most hand-authoring of any part of the process. When the Pattern is finalised and the Pattern nodegroup is provided in nodegroup_blueprints, no futher manual intervention is required.
 
 
 ## Stage 1 – Block Compression (Lexical Preprocessing)
@@ -113,7 +113,7 @@ Convert connection data into meaningful directional chains.
 - Convert raw socket-to-socket links into high-level flow paths (leaf → terminal).
 
 **Note:**
-- This stage does not yet assign any types — it builds *structure only*.
+- This stage does not assign any types — it builds *structure only*.
 
 ---
 
@@ -132,6 +132,9 @@ Perform **forward-tracing data type inference** along chains.
   - Amend node data, and create 'pseudonodes' to replace 'Pattern chains'.
   - `Pattern chains` are sequences of nodes that are impossible to replicate accurately within blender natively.
   - Where a Pattern Blueprint exists to replicate that function, it is inserted in the final nodegraph, replacing the original nodebranch section and taking on its connections.
+  
+  - In addition to full pattern-replacement blocks, the latest version of Pattern_NodeTracer also allows for 'Surgical' patterns - it uses the existing pattern recognition, but only 
+	amends very specific nodes/links as dictated (eg adding a specific node between two specific nodes in a particular branch pattern, adding additional specific links, etc).
 
 **Output:**
 - A new JSON structure mapping:
@@ -167,6 +170,7 @@ Combine raw node metadata with discovered data types to produce a Blender-usable
   - Identified Blender node classes or nodegroup substitutes
   - Connection structure ready for Blender import
   - Nodeblock replacement data
+  - Any nodes/links added by surgical patterns.
 
 
 ---
@@ -177,7 +181,7 @@ Combine raw node metadata with discovered data types to produce a Blender-usable
 - Earlier stages are **intentionally verbose**, trading off complexity for clarity.
 - Later stages refine and annotate without mutating earlier assumptions.
 - Consolidation into fewer scripts is theoretically possible, but not currently beneficial.
-- A wrapper script (`LSMG_5Stage_Wrapper_jsonvers.py`) compiles these into one toolchain, so the number of scripts does not impact usability.
+- A wrapper script (`LSMG_5Stage_Wrapper.py`) compiles these into one toolchain, so the number of scripts does not impact usability.
 
 ---
 
@@ -189,15 +193,55 @@ harpoonlobotomy, July 2025
 
 # Changelog:
 
-27/07/25
+10/10/25
+Removed excessive print lines. 
+Fixed an issue of reroute links breaking in very specific contexts.
+Added timing logging for Matgen and Tempgen.
+Extended the capabilities of the Pattern_NodeTracer - it now allows for Surgical patterns, which are highly extendable. Currently it explictly allows for: `add link`, `add node` and `skip node` patterns, these are established and tested.
+Added limited support for material blendtype (eg Additive material blend-type), which replaces the general Material Node with a specialised version to suit the intended material outcome.
+Updated the nodegroup exporter to allow for recursive nodegroup exports.
+Updated the template generator to allow for recursive nodegroups. Tested to three levels of recursion.
+Finally corrected the name of stage5, which previously claimed to use the inputs of Stage 2 and Stage 5.
+Discovered a bug in Blender itself; fixed it locally, and have submitted the pull request to projects.blender. (NodeSocketBooolean in node_utils.py)
 
-Updated the Stage5 and Wrapper scripts to use a JSON-type nodegroup file instead of the original .txt file.
-Replaced the text file with the new .json version.
+Still todo:
+>	Improve the pattern generation process, current setup is functional but could be improved.
+>	Make a clean standalone script of the nodegroup exporter, the current one is functional but could be improved; UI panel or similar, etc.
+>	Implement proper enum socket typing at stage 4; the functions exist but aren't used.
+>	Large-scale tests for template types I've not dealt with yet.
+>	Update the SQL queries in MatGen; sometimes the objectID leads to the wrong material, but the material name is aligned. Need to do more in depth research to figure out the inconsistency, because this failure of Object_Id as metric is rare.
+>	Micropatterns - for specific small-scale patterns of 4-6 nodes that have a non-zero chanceof being be part of another pattern. See next.
+>	Re: the above: currently, patterns are not mutually exclusive in their claim to individual nodes, so that needs amending. Not an issue currently because they're so extensive and hyperspecific, there's no chance of overlap.
+>	Tell Blender explicitly which contained_nodes connect to the Group Input; currently if a node is a Start node, it expects all Links to terminate at Group Input, when oftentimes it's just one.
 
-Now, the focus is on remaking the blender integration scripts.
-Hopefully not too many more changes to these LSMG scripts; that'll just depend on if I realise I've missed something I'll need later.
 
--harpoon
+- harpoon
+
+----
+
+30/8/25
+Updated everything again. Patterns are now fully integrated into the pipeline. Full script call integration is also achieved - only Matgen needs to be present in Blender. When run, if the Template is not found in the Blend, it will call Template_Generator. Template_Generator will look for the stage5 output file - if not found, it will call the wrapper script and produce the file automatically, at which point Template_Generator and Material_Generator will both run.
+
+Added the ability to apply materials to multiple selected objects, instead of having to run them one at a time per asset.
+Implemented reroute-skips, adding more flexibility for connecting to _Alpha and _W sockets for ComponentMask_W nodes.
+Implemented material-level UV Map indexes, so reusing a template on a different asset no longer requires manual UV Map realignment.
+Template_Generator now adds template-level image textures, and Material_Generator only adds images/parameters flagged as 'Enabled' for that material.
+
+Still todo:
+>  Recursive nodegroups; currently nodegroups can only be created at the 'top level', and inside of other nodegroups.
+>  Finalise the Pattern generation process; still very manual and time consuming compared to other processes.
+>  More Patterns need to be written, see above.
+>  Need a proper document outlining which Templates have issues that require resolution. Most issues now are at the Template level, not the systemic.
+
+- harpoon
+
+----
+
+12/8/25
+Updated everything, again. Nodegroup blocks are now completely integrated into the TempGen, though not yet integrated that into the MatGen.  TempGen is much better now. 
+Also added a nodegroup writer script, so you can provide nodegroup details and desired links in specific shorthand and it will generate the framed_nodegroups JSON output format, to avoid the 'frame' framework if desired. 
+
+- harpoon
 
 ----
 
@@ -228,26 +272,15 @@ Next up:
 
 ----
 
-12/8/25
-Updated everything, again. Nodegroup blocks are now completely integrated into the TempGen, though not yet integrated that into the MatGen.  TempGen is much better now. 
-Also added a nodegroup writer script, so you can provide nodegroup details and desired links in specific shorthand and it will generate the framed_nodegroups JSON output format, to avoid the 'frame' framework if desired. 
+27/07/25
 
-- harpoon
+Updated the Stage5 and Wrapper scripts to use a JSON-type nodegroup file instead of the original .txt file.
+Replaced the text file with the new .json version.
+
+Now, the focus is on remaking the blender integration scripts.
+Hopefully not too many more changes to these LSMG scripts; that'll just depend on if I realise I've missed something I'll need later.
+
+-harpoon
 
 ----
 
-30/8/25
-Updated everything again. Patterns are now fully integrated into the pipeline. Full script call integration is also achieved - only Matgen needs to be present in Blender. When run, if the Template is not found in the Blend, it will call Template_Generator. Template_Generator will look for the stage5 output file - if not found, it will call the wrapper script and produce the file automatically, at which point Template_Generator and Material_Generator will both run.
-
-Added the ability to apply materials to multiple selected objects, instead of having to run them one at a time per asset.
-Implemented reroute-skips, adding more flexibility for connecting to _Alpha and _W sockets for ComponentMask_W nodes.
-Implemented material-level UV Map indexes, so reusing a template on a different asset no longer requires manual UV Map realignment.
-Template_Generator now adds template-level image textures, and Material_Generator only adds images/parameters flagged as 'Enabled' for that material.
-
-Still todo:
->  Recursive nodegroups; currently nodegroups can only be created at the 'top level', and inside of other nodegroups.
->  Finalise the Pattern generation process; still very manual and time consuming compared to other processes.
->  More Patterns need to be written, see above.
->  Need a proper document outlining which Templates have issues that require resolution. Most issues now are at the Template level, not the systemic.
-
-- harpoon
