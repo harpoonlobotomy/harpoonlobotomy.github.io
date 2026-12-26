@@ -16,14 +16,14 @@ from mathutils import Vector
 
 global csv_output_dict
 
-tempgen_version = "1.4.9"
+tempgen_version = "1.5.0"
 
 csv_output_dict = {
     "tempgen_version": tempgen_version
 }
-csv_notes = "Github Versoin"
+csv_notes = "2026_revival"
 
-localpath = r"D:\Git_Repos\harpoonlobotomy.github.io\Scripts\BG3_Material_+_Template_Generator"
+localpath = r"C:\Users\Gabriel\Documents\_PROJECTS\DIGITAL\BG3_LSMG\BG3_Material_+_Template_Generator"
 ## F:\test\wrapper_script_test_output_changing_parser1\stage_5_tmp_CHAR_Skin_Body.json
 
 remove_existing_nodegroups = False
@@ -35,8 +35,8 @@ no_frames = True ## for error-type frames; does not override 'frame with id' if 
 # === CONFIG===
 NODEGROUP_JSON_PATH = localpath + "\\nodegroup_blueprints.json"
 print(f"Nodegroup json path: {NODEGROUP_JSON_PATH}")
-SQLITE_PATH = r"F:\BG3 Extract PAKs\Asset Management Core\Master_Asset_Database.db"
-csv_path = r"F:\Python_Scripts\tempgen_runtime_logs.csv"
+SQLITE_PATH = r"C:\Users\Gabriel\Documents\_PROJECTS\DIGITAL\BG3_LSMG\Master_Asset_Database_2027.db"
+csv_path = r"C:\Users\Gabriel\Documents\_PROJECTS\DIGITAL\BG3_LSMG\BG3_Material_+_Template_Generator\matgen_logs\tempgen_runtime_logs.csv"
 
 track_nodes = []#"LinearInterpolateNode_1768_0_1", "RemapNode_vector_455_0_1", "RemapNode_vector"]#, "blood_dirt_bruises_sweat_4ch"]#"1588", "1965"]  No reason it can't be types instead, right?
 track_sockets = []#"Vector_Result_0_1", "Result_X_1_1", "X_B_0_1", "Y_B_1_1"]
@@ -108,8 +108,8 @@ def get_template_name(template_data):
     global recreate_nodegroups
     global suppress_dead_nodes
 
-    template_base_path = r"D:\Steam\steamapps\common\Baldurs Gate 3\Data\Editor\Mods"
-    output_folder = r"C:\Users\Gabriel\Documents\utilities\lsmg_output\unicode_errors"
+    template_base_path = r"C:\Program Files (x86)\Steam\steamapps\common\Baldurs Gate 3\Data\Editor\Mods"
+    output_folder = r"C:\Users\Gabriel\Documents\_PROJECTS\DIGITAL\BG3_LSMG\BG3_Material_+_Template_Generator\lsmg_outputs"
 
     template_name = template_data.get("template_name", "DefaultName")
     force_new_template = template_data.get("force_new_template", False)
@@ -120,6 +120,10 @@ def get_template_name(template_data):
     suppress_dead_nodes = template_data.get("suppress_dead_nodes", False)
     sourcefile = template_data.get("template_path", "DefaultName")
     db_path = str(sourcefile)
+
+    if "F:/" in db_path.upper():
+        db_path = db_path.replace("F:","D:")
+        print("Replaced F: with D:") #FIXME
 
     if "/" in db_path:
         if db_path:
@@ -1700,16 +1704,23 @@ def add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat):
             found_texture = cursor.fetchone()
 
             if found_texture:
+                print("Found texture.")
                 local_path, srgb_raw, label = found_texture
                 srgb_flag = str(srgb_raw).strip().lower() == "true"
                 color_space = "sRGB" if srgb_flag else "Non-Color"
                 node = next((n for n in nodegroup.nodes if n.type == "TEX_IMAGE"), None)
+
+                if "F:" in local_path:
+                    local_path = local_path.replace("F:", "D:") #FIXME (or really just update the DB. Or leave the drive off the locations entirely and just let me prefix with the folder location. That'd be a better bet...)
+                    print("Replaced localpath with D:")
+                    
                 if node:
+                    print("there is node.")
                     old_node = node ## I have to re-fix this. Lost the revision in the great unicode disaster.
+
                 if node.image:
                     node.image = node.image.copy()
 
-    
                 img = bpy.data.images.load(local_path, check_existing=True)
 
                 if not img:
@@ -1718,6 +1729,7 @@ def add_images_to_texture_nodegroups(texture_nodegroups, texture_data, mat):
                     node.image = img
                     node.image.colorspace_settings.name = color_space
                     debug_print("image_textures", f"  [OK] Set Image '{label}' = {os.path.basename(local_path)} ({color_space})")
+                    print(f"Node image after: {node.image}")
         else:
             print("INFO: NO UUID FOUND.")
 
@@ -1950,7 +1962,7 @@ def run(template_data):
     print(" " * 17 + "="*32 + "\n")
 
     if not template_data:
-        MAIN_JSON_PATH = r"F:\test\new_pattern\stage_5_tmp_CHAR_Skin_Head_v3.json"
+        MAIN_JSON_PATH = r"C:\Users\Gabriel\Documents\_PROJECTS\DIGITAL\BG3_LSMG\BG3_Material_+_Template_Generator\lsmg_outputs\stage_5_tmp_CHAR_Skin_Head_v3.json"
         template_name = "CHAR_Skin_Head_test"
         print(f"Running directly: using hardcoded input JSON. Input JSON path: {MAIN_JSON_PATH}, template name: {template_name}")
     else:

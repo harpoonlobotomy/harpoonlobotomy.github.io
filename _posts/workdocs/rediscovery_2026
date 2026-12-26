@@ -1,0 +1,27 @@
+Haven't looked at any of this since the last git update in 2025. 
+
+Specifically I'm just looking at getting MatGen working again for the moment.
+
+On first run:
+ importer:
+    - needs .NET 8.0 to run
+    - now runs but says no such table VisualBanks, so maybe the db file is also wrong.*
+
+material generator:
+ - looks for TempGen in the wrong place, and it should be using the current dir anyway. Or at least asking for the file location if it doesn't find anything. 
+    - editable .json with file locations? Really should, there are a lot of files floating around. 
+
+* I do need a standalone script they can all refer to to find the right files, this is just stupid. Or not even a script, just a single .json I can edit. Either or.
+
+
+OH I GOT THE IMPORTER WORKING. 5.20pm
+
+Still have to fix the matgen but I think it's close. Biggest issue is that the database still says everything's on F, for now I'm just hardcoding it to replace F: with D:. Not a good solution but it'll do for the moment so I can make sure it works.
+
+Fixed (temporarily) across the board and working. Import works on 4.2 (likely all 4.*), matgen works on both 4.* and 5.2, others untested.
+
+7:42pm:
+to do:
+remember how I copy the animation from one figure to another. I had scripts for that.
+ - the 'jitter' script, select desired bones and add empties, then bake empties. Needs to be more straightforward and needs far better documentation but it should still work.
+  - jitter script should automatically go into pose mode 

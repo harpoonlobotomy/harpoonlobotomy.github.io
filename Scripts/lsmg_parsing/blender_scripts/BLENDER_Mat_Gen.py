@@ -1,6 +1,8 @@
 # Written for Blender 4.3
 # - harpoonlobotomy
 
+version = 1.01
+
 import bpy
 import sqlite3
 import re
@@ -16,7 +18,8 @@ from collections import defaultdict
 
 
 # === CONFIG ===
-SQLITE_PATH = r"F:\BG3 Extract PAKs\Asset Management Core\Master_Asset_Database.db"
+SQLITE_PATH = r"C:\Users\Gabriel\Documents\_PROJECTS\DIGITAL\BG3_LSMG\Master_Asset_Database_2027.db"
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 DEBUG_GROUPS = {
@@ -52,6 +55,7 @@ class BG3_MaterialBuilderProps(bpy.types.PropertyGroup):
         description="Show or hide advanced material options",
         default=False)
     show_overrides: BoolProperty(name="Show Override Options", default=False)
+
 #--- Debug prints
 def debug_print(groups, *args, **kwargs): #             ---------- debug_print("nodegroup_creation", "Setting up node:")
     if isinstance(groups, str):
@@ -71,9 +75,17 @@ def get_visualbank_data(visualbank_name):
     return {'UUID': result[0], 'LocalPath': result[1]} if result else None
 
 def import_gr2(gr2_path):
+
     try:
         gr2_folder = str(Path(gr2_path).parent)
         gr2_filename = Path(gr2_path).name
+
+        if "F:" in gr2_folder.upper():
+            print("gr2 folder has f:")
+            gr2_folder = gr2_folder.replace("F:", "D:")
+
+        print(f"SENDING REQUEST TO COLLADA: \nfolder: [{gr2_folder}]")
+
         bpy.ops.import_scene.dos2de_collada('EXEC_DEFAULT', directory=gr2_folder, files=[{"name": gr2_filename}])
     except Exception as e:
         print(f"Failed to import GR2: {e}")
@@ -202,7 +214,11 @@ def template_generator(template_data):
         hwnd = ctypes.windll.kernel32.GetConsoleWindow()
         return hwnd != 0 and ctypes.windll.user32.IsWindowVisible(hwnd)
     
-    script_path = r"D:\Git_Repos\harpoonlobotomy.github.io\Scripts\BG3_Material_+_Template_Generator\BLENDER_Temp_Gen.py"
+    script_path = r"C:\Users\Gabriel\Documents\Git\LSMG_and_MatGen\Scripts\lsmg_parsing\blender_scripts\BLENDER_Temp_Gen.py"
+
+    if not os.path.exists(script_path):
+        print("MATGEN is looking for TEMPGEN but cannot find it. Please give change this (line 206, matgen). Closing now.")
+        return
 
     spec = importlib.util.spec_from_file_location("template_module", script_path)
     module = importlib.util.module_from_spec(spec)
@@ -839,6 +855,10 @@ def apply_material_from_db(obj, object_id, force_new_template=False, force_new_t
                 vt_nodes = set()
 
                 for typename, local_path in vt_files:
+                    if "F:" in local_path:
+                        print("F in local_path; changing.")
+                        local_path = local_path.replace("F:", "D:")
+
                     label = typename
                     color_space = "sRGB" if typename.lower() == "albedo" else "Non-Color"
                     if not label:
@@ -868,8 +888,11 @@ def apply_material_from_db(obj, object_id, force_new_template=False, force_new_t
                                 #print("cancelling VTs temporarily.")
                                 #continue
                                 label, local_path, color_space = vt_data[imagenode]
+
+                                
                                 temp_path = local_path.split("_VTs")[1]
                                 print(f"  VT found: {label} - {temp_path}")
+                                
                                 node = next((n for n in nodegroup.node_tree.nodes if n.label == label), None)
                                 if node.image:
                                     node.image = node.image.copy()
@@ -965,7 +988,7 @@ class BG3_OT_ImportVisualBank(bpy.types.Operator):
     ####### :: add a thing here to give a list of potential matches to pick from to try again. ##############
 
         existing_objects = set(bpy.context.scene.objects)
-        import_gr2(vb_data['LocalPath'])
+        import_gr2(vb_data['LocalPath'].replace("F:", "D:")) # TEMP FIX #FIXME 
         new_objects = [obj for obj in bpy.context.scene.objects if obj not in existing_objects and obj.type == 'MESH']
 
         # Delete LOD objects ending with _LOD\d+
