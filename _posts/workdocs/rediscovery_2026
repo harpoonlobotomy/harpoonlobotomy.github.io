@@ -25,3 +25,6 @@ to do:
 remember how I copy the animation from one figure to another. I had scripts for that.
  - the 'jitter' script, select desired bones and add empties, then bake empties. Needs to be more straightforward and needs far better documentation but it should still work.
   - jitter script should automatically go into pose mode 
+
+
+material importer does not assign uv map correctly for fur (possibly others)

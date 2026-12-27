@@ -1,7 +1,8 @@
-# Written for Blender 4.3
+# Written for Blender 4.3 / adapting for 5.2 [26/12/26]
 # - harpoonlobotomy
 
-version = 1.01
+
+version = 1.02
 
 import bpy
 import sqlite3
@@ -36,7 +37,7 @@ class BG3_MaterialBuilderProps(bpy.types.PropertyGroup):
     visualbank_name: StringProperty(
         name="VisualBank Name",
         default="DEC_GEN_StuffedHead_Wolf_Rich_A",
-        description="VisualBank name for GR2 import"
+        description="VisualBank name"
     )
     object_id_override: StringProperty(name="ObjectID Override", default="")
     material_name_override: StringProperty(name="Mat.Name Override", default="")
@@ -56,12 +57,181 @@ class BG3_MaterialBuilderProps(bpy.types.PropertyGroup):
         default=False)
     show_overrides: BoolProperty(name="Show Override Options", default=False)
 
+    # lookup fn
+    lookup_string: StringProperty(name="Lookup", default="")
+    
+    filter_lookup: bpy.props.BoolProperty(
+        name="Filter Lookup",
+        description="Show or hide advanced lookup options",
+        default=False)
+        
+    accept_partial_words: BoolProperty(name="accept_partial", default=False)
+    exclude_mesh: BoolProperty(name="exclude_mesh", default=True)
+    find_animation: BoolProperty(name="include_anim", default=False)
+    exclude_mesh: BoolProperty(name="exclude_mesh", default=True) # to only import animation + armature [later, lead this into auto-constraining exisiting armature to animation arma. #TODO
+    include_creatures: BoolProperty(name="include_creatures", default=True) # y
+    include_characters: BoolProperty(name="include_characters", default=True) #y
+    include_decorations: BoolProperty(name="include_decorations", default=True) #y
+    include_furniture: BoolProperty(name="include_furniture", default=True) #y
+    include_buildings: BoolProperty(name="include_buildings", default=True) #y
+    include_loot: BoolProperty(name="include_loot", default=True) #y
+    include_tools: BoolProperty(name="include_tools", default=True) #y
+    include_weapons: BoolProperty(name="include_weapons", default=True) #y
+    include_nature: BoolProperty(name="include_nature", default=True) #y
+    include_clothing: BoolProperty(name="include_clothing", default=True) #y # also includes accessories etc, anything tied to race/gender 
+    include_generic: BoolProperty(name="include_generic", default=True) #y
+    include_HLOD: BoolProperty(name="include_HLOD", default=False) #n 
+    
+
 #--- Debug prints
 def debug_print(groups, *args, **kwargs): #             ---------- debug_print("nodegroup_creation", "Setting up node:")
     if isinstance(groups, str):
         groups = [groups]
     if any(DEBUG_GROUPS.get(g, False) for g in groups):
         print(*args, **kwargs)
+
+
+#### TEMP FIX FOR DRIVE CHANGE
+def fix_drive_letter(filepath):
+    
+    if not filepath:
+        print("no filepath, returning none")
+        return
+    
+    if not isinstance(filepath,str):
+        print(f"filepath {filepath} is not a string, can't alter here but probably still needs it. Fix me plz.")
+        return filepath
+    
+    if "F:" in filepath:
+        filepath = filepath.replace("F:", "D:")
+        print("replaced f with d [fix_drive_letter]")
+    
+    return filepath
+
+
+# === lookup functions ===
+
+def start_lookup(context):
+
+    errors = []
+# later get obj to use selected skeleton
+#    obj = get_object_for_material_application(context, objects_queue, index)
+
+    props = context.scene.bg3_matbuilder_props
+
+    """if not obj:
+        print("[ERROR]  No object selected.")
+        return None, None
+    if obj.type != 'MESH':
+        err = "Object {obj.name} is not mesh type."
+        print(err)
+        errors.append(err)
+        return obj.name, errors"""
+
+
+    # here is where we check what's included and not / convert that into sql requests
+
+    lookup_str=props.lookup_string,
+    
+    accept_partial = props.accept_partial_words
+    print(f"ACCEPT PARTIAL: {accept_partial}")
+    # here have to check if either side of the substring within the string is bordered by non-non-word characters
+    #right now, does nothing #todo
+    
+# need to allow for
+#    *test*
+# where * is anything other than alphanumerics. regex should make it easy, there's a symbol for that, pretty sure. #TODO
+
+
+    do_search = True
+    
+    if do_search:
+        
+        # start with only the first word (may be only one, tis ok), then match other words to matches.
+        
+        
+        print(f" -----  Starting search for {lookup_str}  -----")
+        print()
+        # === Search for full ObjectID ===
+        conn = sqlite3.connect(SQLITE_PATH)
+        cursor = conn.cursor()
+#        cursor.execute("SELECT Name FROM VisualBanks")
+        cursor.execute("SELECT Name FROM VisualBanks WHERE ' ' || LOWER(Name) || ' ' GLOB '*[^a-z]' || LOWER(?) || '[^a-z]*';", 
+        (lookup_str[0],)
+        )
+        candidates = cursor.fetchall()
+        conn.close()
+
+        found_id = None
+        
+        print(f"len(candidates): {len(candidates)}\n\nCandidates:")
+        for can in candidates:
+            print(can)
+        
+        
+        """
+        for (candidate,) in candidates:
+            parts = candidate.split(".")
+            if len(parts) >= 3 and parts[1] == lookup_str:
+                found_id = candidate
+                break
+        for (candidate,) in candidates:
+            if len(parts) >= 3 and parts[0] == lookup_str:
+                found_id = candidate
+                break"""
+
+        if found_id:
+            object_id = found_id
+            debug_print("general_setup", f"[INFO]  Found ObjectID: {object_id}")
+        else:
+            debug_print("general_setup", f"[ERROR]  No matching ObjectID found for name '{lookup_str}'")
+            err = "[ERROR]  No matching ObjectID found"
+            errors.append(err)
+
+            return lookup_str, errors
+
+    apply_material_from_db(
+        obj,
+        object_id,
+        force_new_template=props.force_new_template,
+        force_new_template_file=props.force_new_template_file,
+        start_at_val=props.start_at_val,
+        disable_patterns=props.disable_patterns,
+        suppress_dead_nodes=props.suppress_dead_nodes,
+        new_nodegroups=props.new_nodegroups,
+        reuse_existing=props.reuse_existing,
+        force_add_all=props.force_add_all,
+        create_missing_nodes=props.create_missing_nodes,
+        dry_run=props.dry_run
+    )
+    return object_id, errors
+
+
+
+    return
+
+
+#        cursor.execute("""
+#            SELECT UUID, Name FROM Materials
+#            WHERE UUID IN (
+#                SELECT Material_UUID
+#                FROM VisualBank_Objects
+#                WHERE ObjectID = ?
+#            )
+#        """, (object_id,))
+#        materials = cursor.fetchall()
+
+
+
+
+
+
+
+
+
+
+
+
 
 # === VISUALBANK FUNCTIONS ===
 def get_visualbank_data(visualbank_name):
@@ -72,9 +242,10 @@ def get_visualbank_data(visualbank_name):
     """, (visualbank_name,))
     result = cursor.fetchone()
     conn.close()
-    return {'UUID': result[0], 'LocalPath': result[1]} if result else None
+    return {'UUID': result[0], 'LocalPath': fix_drive_letter(result[1])} if result else None
 
 def import_gr2(gr2_path):
+    # needs complete rework for Blender 5.+, check if 5.+ collada addon takes the call and/or can be used cli, else look into using convererapp cli (think I tried before and it wasn't possible but idk)
 
     try:
         gr2_folder = str(Path(gr2_path).parent)
@@ -93,6 +264,7 @@ def import_gr2(gr2_path):
 # === MAIN EXECUTION FUNCTION ===
 def create_objects_queue(context):
 
+    #TODO set context before setting selected
     selected_objects = set(bpy.context.selected_objects)
 
     objects_queue = []
@@ -118,8 +290,8 @@ def run_material_application(context, objects_queue, index):
     print("\n" * 1)
 
     errors = []
-    def get_object_for_material_application(context, objects_queue, index):
 
+    def get_object_for_material_application(context, objects_queue, index):
 
         for i, object in objects_queue:
 
@@ -909,14 +1081,51 @@ def apply_material_from_db(obj, object_id, force_new_template=False, force_new_t
         print()
 
     print("[INFO]  Finished all VTs.")
+    
     #print(f"# ------------- MATERIAL APPLICATION FOR {object_id} COMPLETE --------------------#")
+
 show_advanced_options = False
+
+
 # === PANELS ===
 def draw_bg3_panel(self, context):
+    
     layout = self.layout
     props = context.scene.bg3_matbuilder_props
+    
+    
+    lookup_box = layout.box()
+    lookup_box.label(text="Search the Database:")
+    lookup_box.prop(props, "lookup_string")
+    filter_dropdown = lookup_box.row()
 
-    # === NEW: Import UI ===
+    filter_dropdown.prop(props, "filter_lookup", icon="TRIA_DOWN" if props.filter_lookup else "TRIA_RIGHT", icon_only=False, emboss=True)
+
+    if props.filter_lookup:
+        
+        filter_options = lookup_box.column(align=True)
+#        filter_options.prop(props, "find_mesh")
+        filter_options.prop(props, "accept_partial_words")
+        filter_options.separator()
+        filter_options.prop(props, "find_animation") # defaults to no
+        filter_options.prop(props, "exclude_mesh") # to only import animation + armature [later, lead this into auto-constraining exisiting armature to animation arma. #TODO
+        filter_options.prop(props, "include_creatures") # y
+        filter_options.prop(props, "include_characters") #y
+        filter_options.prop(props, "include_decorations") #y
+        filter_options.prop(props, "include_furniture") #y
+        filter_options.prop(props, "include_buildings") #y
+        filter_options.prop(props, "include_loot") #y
+        filter_options.prop(props, "include_tools") #y
+        filter_options.prop(props, "include_weapons") #y
+        filter_options.prop(props, "include_nature") #y
+        filter_options.prop(props, "include_clothing") #y # also includes accessories etc, anything tied to race/gender 
+        filter_options.prop(props, "include_generic") #y
+        filter_options.prop(props, "include_HLOD") #n
+
+    lookup_box.operator("bg3.run_lookup", text="Run Lookup")
+    layout.separator()
+
+    # === Import UI ===
     layout.label(text="Import GR2:")
     layout.prop(props, "visualbank_name")
     layout.operator("bg3.import_visualbank", text="Import VisualBank GR2")
@@ -970,6 +1179,7 @@ class BG3_PT_MaterialBuilder3DViewPanel(Panel):
         draw_bg3_panel(self, context)
 
 # === BUTTON HANDLERS ===
+
 class BG3_OT_ImportVisualBank(bpy.types.Operator):
     bl_idname = "bg3.import_visualbank"
     bl_label = "Import VisualBank GR2"
@@ -1005,17 +1215,19 @@ class BG3_OT_ImportVisualBank(bpy.types.Operator):
 
         return {'FINISHED'}
 
+
 class BG3_OT_RunMaterialLogic(bpy.types.Operator):
     bl_idname = "bg3.run_material_logic"
     bl_label = "Run Material Logic"
 
+
     def execute(self, context):
         
-        matgen_start = datetime.now()
+        MatGen_start = datetime.now()
 
         debug_print("general_setup", f"\n" * 12)
         debug_print("general_setup", f" " * 13 + "=" * 40)
-        print("  === Material generation started at", matgen_start, "===")
+        print("  === MatGen started at", MatGen_start, "===")
         debug_print("general_setup", f" " * 17 + "=" *32 + "\n")
 
         index = 0
@@ -1051,19 +1263,70 @@ class BG3_OT_RunMaterialLogic(bpy.types.Operator):
             print("There were no major errors.")
         print()
 
-        matgen_end = datetime.now()
+        MatGen_end = datetime.now()
         debug_print("general_setup", f" " * 12 + "=" * 41)
-        print(f"       * === FINISHED  at {matgen_end}  === *")
+        print(f"       * === FINISHED  at {MatGen_end}  === *")
         debug_print("general_setup", f" " * 16 + "="*33 + "\n")
 
-        matgen_duration = matgen_start - matgen_end
-        print(f"Matgen Duration: {matgen_duration}")
+        MatGen_duration = MatGen_start - MatGen_end
+        print(f"lookup Duration: {MatGen_duration}")
 
         return {'FINISHED'}
+
+
+
+class BG3_OT_RunLookup(bpy.types.Operator):
+    bl_idname = "bg3.run_lookup"
+    bl_label = "Run Lookup"
+
+
+## LATER add the 'match to selected', not yet tho.
+
+    def execute(self, context):
+        
+        lookup_start = datetime.now()
+
+        debug_print("general_setup", f"\n" * 12)
+        debug_print("general_setup", f" " * 13 + "=" * 40)
+        print("  === Lookup started at", lookup_start, "===")
+        debug_print("general_setup", f" " * 17 + "=" *32 + "\n")
+
+        
+        error_compilation = []
+
+
+
+        
+        start_lookup(context) # verifies selection, runs initial lookup, returns list of options if any.
+
+        #error_compilation.append(err)
+        
+        
+        print()
+        if error_compilation:
+            print("The following errors occurred:")
+            print(error_compilation)
+        else:
+            print("There were no major errors.")
+        print()
+
+        lookup_end = datetime.now()
+        debug_print("general_setup", f" " * 12 + "=" * 41)
+        print(f"       * === FINISHED  at {lookup_end}  === *")
+        debug_print("general_setup", f" " * 16 + "="*33 + "\n")
+
+        lookup_duration = lookup_start - lookup_end
+        print(f"lookup Duration: {lookup_duration}")
+
+        return {'FINISHED'}
+
+
+
 
 # === REGISTRATION ===
 classes = (
     BG3_MaterialBuilderProps,
+    BG3_OT_RunLookup,
     BG3_OT_ImportVisualBank,
     BG3_OT_RunMaterialLogic,
     BG3_PT_MaterialBuilderShaderPanel,
